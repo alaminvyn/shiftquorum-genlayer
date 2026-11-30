@@ -14,3 +14,9 @@
 - A no-fit record means that full coverage is impossible with the unaffected assignments fixed. The withdrawal persists and no partial schedule is published. The historical schedule is still readable and marked stale in the current workflow.
 - A successful repair publishes its predecessor and new revision atomically with the recovery record. Receipt links require matching finalized state, successful finalized execution, recipient, and exact recovery arguments. IDs pasted into a URL cannot promote an unrelated receipt.
 - Hosted Studio activity is labeled simulation. Public-testnet and Studio deployments use separate runtime profiles. Bradbury Phase 3 checks the consensus deployment as well as chain identity and quotes fees before writes.
+
+## Wallet fee approval
+
+The recovery-enabled frontend uses the pinned GenLayer Transaction Kit. It quotes wallet deploys and writes on the configured chain and keeps an existing write simulation to size execution budgets. A review expires after 90 seconds. Before invoking the wallet, the app rechecks the policy fingerprint, deposit, gas ceiling and funds, along with the account, chain and transaction context. Wallet signing remains a separate user action. The gas ceiling applies to the app's requested envelope. Review any changes or fees shown by the wallet before signing.
+
+If a wallet returns an EVM hash but the SDK cannot recover a GenLayer ID immediately, the app retains the broadcast receipt and blocks another write while it verifies the outcome. Legacy Phase 2 uses its existing SDK path. The current ShiftQuorum contract emits no outgoing messages. The app blocks quotes requiring message fees because this version of the Kit does not forward message allocations.

@@ -33,7 +33,7 @@ export const client = createNetworkClient({ chain, endpoint })
 export const wallet = () => (window as Window & { ethereum?: Provider }).ethereum
 export type Receipt = Awaited<ReturnType<typeof client.getTransaction>>
 export type TxHash = Parameters<typeof client.getTransaction>[0]['hash']
-export const validHash = (value: string): value is TxHash => /^0x[0-9a-f]{64}$/i.test(value)
+export const validHash = (value: unknown): value is TxHash => typeof value === 'string' && /^0x[0-9a-f]{64}$/i.test(value)
 export const succeeded = (receipt: Receipt) => receipt.statusName === 'FINALIZED' && isSuccessful(receipt)
 
 class RpcRateLimit extends Error {
@@ -91,7 +91,7 @@ export async function switchNetwork() {
   }
 }
 
-export async function signer(account: Hex, awaiting: () => void) {
+async function guardedWallet(account: Hex, awaiting: () => void, beforeSend?: (envelope: Record<string, string>) => Promise<void>) {
   const provider = wallet()
   if (!provider) throw Error('Connect your wallet first.')
   const [id, block, accounts] = await Promise.all([
@@ -111,21 +111,83 @@ export async function signer(account: Hex, awaiting: () => void) {
         }
         if (await provider.request({method: 'eth_chainId'}) !== chainId) throw Error('The wallet network changed before signing.')
         const {from, to, data, value = '0x0', gas} = envelope
-        if (!studio) {
+        if (beforeSend || !studio) {
           const [estimate, balance, gasPrice] = await Promise.all([
             rpc<Hex>('eth_estimateGas', [{from, to, data, value}]),
             rpc<Hex>('eth_getBalance', [from, 'latest']),
             rpc<Hex>('eth_gasPrice', []),
           ])
           if (gas && BigInt(gas) < BigInt(estimate)) throw Error('Transaction gas cap is below the live estimate.')
-          if (BigInt(balance) < BigInt(value) + BigInt(gas ?? estimate) * BigInt(gasPrice)) throw Error('Insufficient testnet GEN for consensus fees and gas.')
+          if (BigInt(balance) < BigInt(value) + BigInt(gas ?? estimate) * BigInt(envelope.gasPrice ?? gasPrice)) throw Error('Insufficient testnet GEN for consensus fees and gas.')
+        }
+        await beforeSend?.(envelope)
+        const [latestId, latestAccounts, latestBlock] = await Promise.all([
+          provider.request({method: 'eth_chainId'}),
+          provider.request({method: 'eth_accounts'}) as string[],
+          beforeSend && !studio ? provider.request({method: 'eth_getBlockByNumber', params: ['0x0', false]}) as Promise<{hash: string} | null> : null,
+        ])
+        if (latestId !== chainId || latestAccounts[0]?.toLowerCase() !== account.toLowerCase() || wallet() !== provider
+          || (beforeSend && !studio && latestBlock?.hash !== genesis)) {
+          throw Error('The active wallet account or network changed. Review the transaction again.')
+        }
+        if (beforeSend && (envelope.to.toLowerCase() !== chain.consensusMainContract?.address?.toLowerCase() || envelope.chainId !== chainId)) {
+          throw Error('The wallet transaction targets an unexpected chain or consensus contract.')
         }
         awaiting()
       }
       return provider.request(input)
     },
   }
-  return createNetworkClient({chain, endpoint, provider: guarded, account})
+  return guarded
+}
+
+export async function signer(account: Hex, awaiting: () => void) {
+  return createNetworkClient({chain, endpoint, provider: await guardedWallet(account, awaiting), account})
+}
+
+export async function transactionKit(
+  account: Hex,
+  awaiting: () => void,
+  beforeSend: (envelope: Record<string, string>) => Promise<void>,
+  onBroadcast: (hash: TxHash) => void,
+) {
+  const provider = await guardedWallet(account, awaiting, beforeSend)
+  const {createTransactionKit} = await import('@genlayer/transaction-kit')
+  let sent = false
+  return createTransactionKit({
+    chain: {...chain, rpcUrls: {...chain.rpcUrls, default: {...chain.rpcUrls.default, http: [endpoint]}}},
+    account,
+    provider: {
+      async request({method, params}) {
+        if (method === 'eth_call') return rpc('eth_call', params ?? [])
+        if (method === 'eth_chainId' || method === 'eth_accounts') return provider.request({method})
+        if (method !== 'eth_sendTransaction' || sent) throw Error('Unexpected wallet request during transaction approval.')
+        sent = true
+        const hash = await provider.request({method, params})
+        if (typeof hash === 'string' && validHash(hash)) onBroadcast(hash)
+        return hash
+      },
+    },
+  })
+}
+
+export async function broadcastConsensusId(
+  hash: TxHash,
+  receipt: {status?: string; transactionHash?: string; to?: string; logs?: {address: string; topics: string[]}[]},
+  consensusAddress?: Hex,
+) {
+  const consensus = consensusAddress?.toLowerCase()
+  if (!consensus || receipt.status !== '0x1' || receipt.transactionHash?.toLowerCase() !== hash.toLowerCase()
+    || receipt.to?.toLowerCase() !== consensus) return null
+  const {id} = await import('ethers')
+  const newTransaction = id('NewTransaction(bytes32,address,address)')
+  const createdTransaction = id('CreatedTransaction(bytes32,uint256)')
+  const txIds = (topic: string, consensusOnly: boolean) => new Set((receipt.logs ?? [])
+    .filter(log => log.topics[0] === topic && (!consensusOnly || log.address.toLowerCase() === consensus))
+    .map(log => log.topics[1]).filter(validHash))
+  const announced = txIds(newTransaction, true)
+  const ids = announced.size ? announced : txIds(createdTransaction, false)
+  return ids.size === 1 ? [...ids][0] : null
 }
 
 export async function fees() {

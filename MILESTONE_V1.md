@@ -28,7 +28,7 @@ The [fixture](fixtures/recovery.json) uses synthetic participants. The [wallet-f
 
 The direct suite exercises the pinned GenVM v0.4 SDK, with controlled model output and an explicit custom-validator replay. The broader regression suite tests hard constraints, preserved assignments, no fit, stale state, authorization, replay, invalid model output, and wallet-free receipt matching.
 
-- Local verification passed TypeScript lint, 10 JavaScript tests, 26 Python model tests, and one pinned-runner direct test. GenVM lint and schema validation passed with the original generation path’s `ValueError` advisory.
+- The current frontend release passed TypeScript lint, the production build, and 40 regression tests (14 JavaScript and 26 Python). Earlier contract validation also passed one pinned-runner direct test. GenVM lint and schema validation passed with the original generation path’s `ValueError` advisory.
 - Desktop and mobile Brave checks verified both wallet-free Studio outcomes, matching receipts, and no horizontal page overflow. A simulated mobile owner flow verified both affected shifts and stopped a mismatched wallet before any signing request.
 - The Vite production build passed. The SDK bundle size advisory remains. The production dependency audit reported no known vulnerabilities.
 
@@ -87,4 +87,10 @@ The preview uses the Hosted Studio profile and opens Recovery for the verified d
 
 The revised preview adds a short Milestone V1 introduction, direct links to both recovery outcomes, and an uncovered-shifts area on the stale schedule board. Browser checks validated both receipt links and confirmed that Schedule V1 has no uncovered-shifts overlay. The title is **ShiftQuorum V1 Intelligent Schedule Recovery**.
 
-For the revised preview build, set `VITE_SHIFTQUORUM_NETWORK=studionet` and `VERCEL_PREVIEW_FEEDBACK_ENABLED=0` on that deployment. The [public reviewer release](https://shiftquorumv1.vercel.app/) serves the revised build from `c98f041`. Both scenarios, receipt links, the browser title, and the stale-board uncovered shift were verified in a clean Brave session at desktop and mobile widths. The [earlier preview](https://shiftquorum-genlayer-a9t9l8ur2-alaminvyn.vercel.app/) remains available. Public-testnet verification is pending.
+For the revised preview build, set `VITE_SHIFTQUORUM_NETWORK=studionet` and `VERCEL_PREVIEW_FEEDBACK_ENABLED=0` on that deployment. The [public reviewer release](https://shiftquorumv1.vercel.app/) was originally published with the reviewer polish from `c98f041`. Both scenarios, receipt links, the browser title, and the stale-board uncovered shift were verified in a clean Brave session at desktop and mobile widths. The [earlier preview](https://shiftquorum-genlayer-a9t9l8ur2-alaminvyn.vercel.app/) remains available. Public-testnet verification is pending.
+
+### Transaction Kit wallet review
+
+The current release integrates the official headless GenLayer Transaction Kit `0.1.0-rc.3` with GenLayerJS `2.2.0` on recovery-enabled networks. Before the wallet opens, the app shows the consensus deposit, price caps, appeal funding, and an optional wallet gas ceiling. It rechecks the quote, account, chain, funds, and transaction context before forwarding the signing request. The existing receipt tracker refreshes state only after successful finalization.
+
+Local verification passed all 40 regression tests. Desktop and mobile browser QA used a mocked wallet and intercepted RPC responses to verify the fee review, cancellation, duplicate prevention, and success and failure handling. The existing Hosted Studio recovery receipts came from the earlier simulation run. No live wallet transaction was verified for this frontend update, and V1 public-testnet evidence remains pending.

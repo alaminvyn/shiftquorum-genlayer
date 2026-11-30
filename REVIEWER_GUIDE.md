@@ -26,3 +26,7 @@ For an independent snapshot, run `node scripts/verify-event.mjs WORKSPACE EVENT 
 ## Polished reviewer links
 
 On the [public Hosted Studio reviewer deployment](https://shiftquorumv1.vercel.app/), open the landing page and choose **Successful Recovery** or **No Feasible Recovery**. The compact links are `/?recovery=maple-left` and `/?recovery=reed-left`. They open the bundled synthetic event and require no wallet. From the no-fit result, open **Schedule V2** to see **Uncovered shifts**. The board omits those shifts from the departed volunteer’s lane and marks them as needing a replacement. This display uses the finalized recovery record and preserves the original schedule snapshot.
+
+## Wallet fee review
+
+The public recovery scenarios remain wallet-free. Transaction Kit is available when a connected organizer initiates a write in a workspace they own. The review shows consensus fees, appeal funding, and an optional gas ceiling before the wallet asks for a signature. For a wallet-free reproduction of the interface, follow the [local browser QA instructions](README.md#wallet-fee-review-qa), which use a mock wallet and intercepted RPC responses. The release passed 40 regression tests. The linked recovery receipts are Hosted Studio simulation evidence. Live Transaction Kit writes and public-testnet recovery remain unverified.

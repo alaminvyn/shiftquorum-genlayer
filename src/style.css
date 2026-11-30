@@ -95,3 +95,10 @@
 .board-uncovered { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; padding:13px 16px; background:#fff8e8; border-bottom:1px solid #f1d9a5; color:#784c0e; }
 .board-uncovered h3 { font-size:1rem; }
 .board-uncovered button { white-space:normal; text-align:left; font-size:13px; border-color:#e9c588; }
+
+.fee-dialog{height:100dvh;max-height:100dvh;max-width:100vw;margin:0 0 0 auto;border:0;color:var(--graphite)}
+.fee-dialog::backdrop{background:#20263166}
+.fee-dialog select{border:1px solid #cbd2db;border-radius:8px;padding:9px;background:white;color:inherit}
+.fee-details{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 12px;font-size:13px}
+.fee-details dt{color:var(--ink-muted)}
+.fee-details dd{margin:0;text-align:right;overflow-wrap:anywhere;font-weight:600}

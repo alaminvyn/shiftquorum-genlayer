@@ -1,16 +1,19 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { client, connect, explorer, fees, network, read, rpc, signer, succeeded, switchNetwork, validAddress, validHash, wallet, writeFees, type Hex, type Receipt } from './network'
+import { broadcastConsensusId, client, connect, explorer, fees, network, read, rpc, signer, succeeded, switchNetwork, transactionKit, validAddress, validHash, wallet, writeFees, type Hex, type Receipt } from './network'
 import { clock, eligible, emptyEvent, inputError, minute, newId, splitSkills, type Attempt, type EventInput, type EventMeta, type Person, type Schedule, type Task } from './model'
 import { RecoveryWorkspace } from './recovery'
 import deployment from './deployment.json'
 import studioDemo from './studio-demo.json'
+import { allocation, estimateReview, verifyApproval, type Approval } from './fee-approval'
+import { FeeReviewDialog, type ReviewRequest } from './fee-review'
+import type { FeePreset, PolicyInput, SubmitInput } from '@genlayer/transaction-kit'
 import './style.css'
 
 type View = 'My events' | 'Schedule' | 'People' | 'Tasks' | 'Recovery' | 'History'
 type Target = {workspace: string; event: string}
 type TxHash = Parameters<typeof client.getTransaction>[0]['hash']
-type Activity = {hash: TxHash; label: string; target?: Target; recovery?: string; contract?: Hex}
+type Activity = {broadcastOnly?: boolean; hash: TxHash; label: string; target?: Target; recovery?: string; contract?: Hex}
 const views: [View, string][] = [['My events', '◫'], ['Schedule', '▤'], ['People', '♧'], ['Tasks', '≡'], ['Recovery', '⇄'], ['History', '↶']]
 const idPattern = /^[a-z0-9_-]{1,40}$/
 const stored = <T,>(key: string, fallback: T): T => { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback } catch { return fallback } }
@@ -131,9 +134,16 @@ function App() {
   const [attempt, setAttempt] = useState<Attempt | null>(null)
   const [receipt, setReceipt] = useState<Receipt | null>(null)
   const [resolution, setResolution] = useState('')
+  const [evmReverted, setEvmReverted] = useState(false)
   const [state, setState] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const running = useRef(false)
+  const walletEpoch = useRef(0)
+  const [feeReview, setFeeReview] = useState<ReviewRequest | null>(null)
+  const transactionContext = useRef('')
+  const activeContext = JSON.stringify([account, contract, target?.workspace, target?.event, meta?.revision, meta?.version, draft])
+  transactionContext.current = activeContext
   const [reload, refresh] = useState(0)
   const [loading, setLoading] = useState(!!target)
   const [modal, setModal] = useState<'event' | 'open' | 'technical' | null>(null)
@@ -146,15 +156,18 @@ function App() {
   const version = selected ?? meta?.version ?? 0
   const live = draft ?? current
   const stale = published && meta && published.schedule.revision < meta.revision
-  const active = activity !== null && !state.startsWith('EVM transaction reverted') && (!receipt || !['FINALIZED','CANCELED'].includes(receipt.statusName ?? ''))
+  const active = activity !== null && !evmReverted && (!receipt || !['FINALIZED','CANCELED'].includes(receipt.statusName ?? ''))
   const conflicts = live?.tasks.filter(slot => !live.people.some(member => eligible(member, slot))) ?? []
   const close = () => {setModal(null); setPerson(null); setTask(null); setDetails(null); setError('')}
 
   useEffect(() => {
     const provider = wallet() as (ReturnType<typeof wallet> & {on?: (key: string, fn: (...args: unknown[]) => void) => void; removeListener?: (key: string, fn: (...args: unknown[]) => void) => void})
     if (!provider) return
-    const changed = (value: unknown) => setAccount(Array.isArray(value) && validAddress(value[0] || '') ? value[0] : null)
-    const chain = () => setState('Wallet network changed.')
+    const changed = (value: unknown) => {
+      walletEpoch.current++
+      setAccount(Array.isArray(value) && validAddress(value[0] || '') ? value[0] : null)
+    }
+    const chain = () => {walletEpoch.current++; setState('Wallet network changed.')}
     void provider.request({method:'eth_accounts'}).then(changed).catch(() => {})
     provider.on?.('accountsChanged', changed); provider.on?.('chainChanged', chain)
     return () => {provider.removeListener?.('accountsChanged', changed); provider.removeListener?.('chainChanged', chain)}
@@ -204,6 +217,7 @@ function App() {
     async function inspect() {
       if (!activity || canceled) return
       try {
+        if (activity.broadcastOnly) throw Error('Awaiting the Intelligent Contract transaction ID.')
         const transaction = await client.getTransaction({hash: activity.hash})
         if (canceled) return
         setReceipt(transaction)
@@ -234,10 +248,26 @@ function App() {
         setResolution(lifecycle?.resolutionAction ?? '')
         setState(transaction.statusName === 'ACCEPTED' ? 'Provisionally accepted on GenLayer.' : `GenLayer consensus · ${(transaction.statusName ?? 'pending').replaceAll('_', ' ').toLowerCase()}`)
       } catch {
-        const evm = await rpc<object | null>('eth_getTransactionReceipt', [activity.hash]).catch(() => null)
+        const evm = await rpc<Parameters<typeof broadcastConsensusId>[1] | null>('eth_getTransactionReceipt', [activity.hash]).catch(() => null)
         if (canceled) return
-        if ((evm as {status?: string})?.status === '0x0') {setState('EVM transaction reverted before GenLayer admission.'); return}
-        setState(evm ? 'EVM inclusion confirmed. Waiting for GenLayer status.' : 'Submitted. Waiting for network receipt.')
+        if (evm?.status === '0x0') {
+          setEvmReverted(true)
+          setState('EVM transaction reverted before GenLayer admission.')
+          return
+        }
+        if (activity.broadcastOnly && evm) {
+          const txId = await broadcastConsensusId(activity.hash, evm, client.chain.consensusMainContract?.address).catch(() => null)
+          if (canceled) return
+          if (txId) {
+            const next = {...activity, hash: txId, broadcastOnly: false}
+            try {localStorage.setItem(activityKey, JSON.stringify(next))} catch {setError('The browser could not save the GenLayer receipt ID.')}
+            setActivity(next)
+            return
+          }
+        }
+        setState(evm
+          ? activity.broadcastOnly ? 'EVM inclusion confirmed. Verify the GenLayer transaction ID in the explorer before retrying.' : 'EVM inclusion confirmed. Waiting for GenLayer status.'
+          : 'Submitted. Waiting for network receipt.')
       }
       timer = window.setTimeout(inspect, 5000)
     }
@@ -246,25 +276,89 @@ function App() {
   }, [activity])
 
   async function run(action: () => Promise<void>) {
+    if (running.current) return
+    running.current = true
     setBusy(true); setError('')
     try {await action()} catch (reason) {
       setState(previous => previous.startsWith('Awaiting') || previous.startsWith('Checking ') ? '' : previous)
       const value = reason as {code?: number; message?: string}
       setError(value.code === 4001 ? 'Wallet request canceled.' : value.message ?? String(reason))
-    } finally {setBusy(false)}
+    } finally {running.current = false; setBusy(false)}
   }
-  function track(hash: Hex, label: string, recovery?: string) {
+  function track(hash: Hex, label: string, recovery?: string, broadcastOnly = false) {
     if (!validHash(hash)) throw Error('The network returned an invalid transaction ID.')
-    const next = {hash: hash as TxHash, label, target: target ?? undefined, recovery, contract: contract ?? undefined}
-    localStorage.setItem(activityKey, JSON.stringify(next))
-    setReceipt(null); setResolution(''); setActivity(next); setState(`Submitted to ${network.label}.`)
+    const next = {hash: hash as TxHash, label, target: target ?? undefined, recovery, contract: contract ?? undefined, broadcastOnly}
+    try {localStorage.setItem(activityKey, JSON.stringify(next))} catch {setError('Transaction was sent, but the browser could not save its receipt ID.')}
+    setReceipt(null); setResolution(''); setEvmReverted(false); setActivity(next); setState(`Submitted to ${network.label}.`)
+  }
+  async function approveTransaction(label: string, tx: SubmitInput, recovery?: string) {
+    if (!account || active) throw Error('Connect your wallet and wait for any pending transaction.')
+    const epoch = walletEpoch.current
+    const assertContext = () => {
+      if (walletEpoch.current !== epoch || transactionContext.current !== activeContext) {
+        throw Error('The wallet or transaction context changed. Review a new quote.')
+      }
+    }
+    let approved: Approval | null = null
+    let broadcast: TxHash | null = null
+    let overrides: PolicyInput['overrides'] = allocation
+    const kit = await transactionKit(account, () => setState('Awaiting wallet confirmation.'), async envelope => {
+      if (!approved) throw Error('Review and approve the transaction first.')
+      assertContext()
+      const latest = await estimateReview(kit, tx, approved.review.preset, overrides, client.chain.defaultConsensusMaxRotations)
+      assertContext()
+      verifyApproval(approved, latest, envelope)
+    }, hash => {
+      broadcast = hash
+      track(hash, label, recovery, !network.simulation)
+    })
+
+    if (tx.kind === 'write') {
+      setState('Checking execution budget.')
+      const signed = await signer(account, () => {})
+      const simulated = await writeFees(signed, tx.address, tx.method, tx.args as (string | number)[])
+      const {distribution, messageAllocations} = simulated
+      if (messageAllocations?.length || distribution.totalMessageFees !== 0n) throw Error('This transaction requires unsupported outgoing message fees.')
+      overrides = {
+        leaderTimeunitsAllocation: distribution.leaderTimeunitsAllocation >= allocation.leaderTimeunitsAllocation ? distribution.leaderTimeunitsAllocation : allocation.leaderTimeunitsAllocation,
+        validatorTimeunitsAllocation: distribution.validatorTimeunitsAllocation >= allocation.validatorTimeunitsAllocation ? distribution.validatorTimeunitsAllocation : allocation.validatorTimeunitsAllocation,
+        executionBudgetPerRound: distribution.executionBudgetPerRound,
+      }
+    }
+
+    assertContext()
+    setState('')
+    const volunteer = tx.kind === 'write' && tx.method === 'recover'
+      ? published?.event.people.find(person => person.id === tx.args?.[5])
+      : undefined
+    approved = await new Promise<Approval | null>(finish => setFeeReview({
+      label, network: network.label, account, address: tx.kind === 'write' ? tx.address : undefined,
+      summary: volunteer ? `Record ${volunteer.alias}’s withdrawal from schedule V${meta?.version}.` : undefined,
+      estimate: (preset: FeePreset) => {assertContext(); return estimateReview(kit, tx, preset, overrides, client.chain.defaultConsensusMaxRotations)},
+      finish,
+    }))
+    setFeeReview(null)
+    if (!approved) {setState(''); return}
+    assertContext()
+    if (Date.now() >= approved.review.expiresAt) throw Error('The fee quote expired. Review a new quote.')
+    setState('Checking approved fees and wallet.')
+    try {
+      const {genlayerTxId} = await kit.submit(approved.review.quote, tx)
+      track(genlayerTxId, label, recovery)
+    } catch (reason) {
+      if (!broadcast) throw reason
+      if (!network.simulation) setError('The SDK could not confirm the GenLayer transaction ID. Check the broadcast receipt before retrying.')
+    }
   }
   async function write(label: string, method: string, args: (string | number)[], recovery?: string) {
-    if (!contract || !account) throw Error('Connect a wallet to the deployed workspace first.')
+    if (!contract || !account || active) throw Error('Connect a wallet to the deployed workspace and wait for any pending transaction.')
+    if (network.supportsRecovery) {
+      await approveTransaction(label, {kind: 'write', address: contract, method, args: [...args]}, recovery)
+      return
+    }
     setState(`Checking ${network.label} and live fees.`)
     const signed = await signer(account, () => setState('Awaiting wallet confirmation.'))
-    const quote = await writeFees(signed, contract, method, args)
-    track(await signed.writeContract({address: contract, functionName: method, args, fees: quote}), label, recovery)
+    track(await signed.writeContract({address: contract, functionName: method, args, fees: await fees()}), label, recovery)
   }
   function load(next: Target) {
     setTarget(next); setCurrent(null); setDraft(null); setMeta(null); setOwner(null); setAttempt(null); setSelected(null); setView('Schedule')
@@ -336,8 +430,7 @@ function App() {
       {!contract && <div className="notice">The {network.label} contract address is awaiting configuration. Published events will be available here after deployment.</div>}
       {mayDeploy && !contract && <button disabled={!account || busy || active} onClick={() => void run(async () => {
         const {default: code} = await import('../contracts/shiftquorum.py?raw')
-        const signed = await signer(account!, () => setState('Awaiting wallet confirmation.'))
-        track(await signed.deployContract({code, args: [], fees: await fees()}), 'Deploy contract')
+        await approveTransaction('Deploy contract', {kind: 'deploy', code, args: []})
       })}>Deploy ShiftQuorum contract</button>}
       {mayDeploy && contract && <div className="notice activity"><span>Contract <a href={explorer + '/address/' + contract}>{contract}</a></span>
         {canEdit && target && !active && <button onClick={() => void run(async () => {
@@ -348,13 +441,13 @@ function App() {
       {error && !modal && !person && !task && <div className="notice activity"><p className="error" role="alert">{error}</p>
         {target && contract && <button onClick={() => {setError(''); refresh(value => value + 1)}}>Refresh event reads</button>}
       </div>}
-      {(state || activity) && <div className="notice activity" aria-live="polite"><span><strong>{activity?.label}</strong> {state} {activity && <a href={explorer + '/tx/' + activity.hash} target="_blank" rel="noreferrer">View transaction ↗</a>}</span><div className="actions">
+      {(state || activity) && <div className="notice activity" aria-live="polite"><span><strong>{activity?.label}</strong> {state} {activity && <a href={(activity.broadcastOnly ? 'https://scan.testnet-chain.genlayer.com' : explorer) + '/tx/' + activity.hash} target="_blank" rel="noreferrer">View transaction ↗</a>}</span><div className="actions">
         {activity && resolution === 'Finalize' && receipt?.statusName !== 'FINALIZED' && <button disabled={!account || busy} onClick={() => void run(async () => {
           const signed = await signer(account!, () => setState('Awaiting wallet confirmation for finalization.'))
           const hash = await signed.finalizeTransaction({txId: activity.hash})
           setState('Finalization submitted.'); setResolution(''); localStorage.setItem('sq.finalization', hash)
         })}>Finalize transaction</button>}
-        {activity && (receipt?.statusName === 'FINALIZED' || receipt?.statusName === 'CANCELED' || state.startsWith('EVM transaction reverted')) && <button onClick={() => {setActivity(null); setState(''); localStorage.removeItem(activityKey)}}>Dismiss</button>}
+        {activity && (receipt?.statusName === 'FINALIZED' || receipt?.statusName === 'CANCELED' || evmReverted) && <button onClick={() => {setActivity(null); setState(''); localStorage.removeItem(activityKey)}}>Dismiss</button>}
       </div></div>}
       {inEvent && draft && target && <div className="notice activity"><span><strong>Unsaved changes</strong> · Save inputs before generating.</span><div className="actions"><button disabled={active || busy} onClick={() => {setDraft(null); setError('')}}>Discard</button><button className="primary" disabled={!canEdit || busy || active} onClick={() => void run(async () => {
         const problem = inputError(draft)
@@ -414,6 +507,7 @@ function App() {
       if (!idPattern.test(openId) || !idPattern.test(openEvent)) {setError('Enter a valid workspace and event ID.'); return}
       load({workspace:openId,event:openEvent}); close()
     }}><label>Workspace ID<input value={openId} onChange={e => setOpenId(e.target.value.trim())} required/></label><label>Event ID<input value={openEvent} onChange={e => setOpenEvent(e.target.value.trim())} required/></label>{error && <p role="alert" className="error">{error}</p>}<button className="primary">Open event</button>{demo.workspace && <button type="button" onClick={() => {load(demo); close()}}>Open public demonstration</button>}</form></Panel>}
+    {feeReview && <FeeReviewDialog request={feeReview}/>}
     {modal === 'event' && live && <Panel title="Event details" close={close}><form onSubmit={e => {
       e.preventDefault()
       const data = new FormData(e.currentTarget)

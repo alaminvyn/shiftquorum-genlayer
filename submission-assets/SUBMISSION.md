@@ -28,3 +28,9 @@ Schedule V1 covers every required task. V2 references updated inputs and reassig
 
 **Project logo**
 [1024 × 1024 PNG](project-logo.png)
+
+## Milestone V1 release handoff
+
+[Wallet-free reviewer deployment](https://shiftquorumv1.vercel.app/) · [Milestone branch](https://github.com/alaminvyn/shiftquorum-genlayer/tree/milestone/v1) · [Reviewer guide](../REVIEWER_GUIDE.md)
+
+Intelligent Schedule Recovery protects unaffected assignments, uses GenLayer validators to weigh feasible replacements against preferences, and records both repaired and no-fit outcomes in version-linked history. This frontend update adds explicit fee and gas review to organizer writes using the official headless Transaction Kit. The release passed 40 regression tests and desktop and mobile QA with a mocked wallet. The linked Hosted Studio recovery receipts are existing simulation evidence. Live wallet-write validation and finalized V1 public-testnet evidence remain pending. The provisional comparison baseline is `fe1f4dc`. The exact accepted revision remains unverified.

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { abi } from 'genlayer-js'
-import { connect, networkCheck, read, signer } from '../src/network.ts'
+import { id } from 'ethers'
+import { broadcastConsensusId, connect, networkCheck, read, signer } from '../src/network.ts'
 
 const genesis = '0x17d89764d4f4f963158fc4c5e8f2cb670c2837740b35f37081c12860c3df97e4'
 const address = '0x58B9F0B2752DbffbF8829d72806bB39D4991c0f8'
@@ -59,4 +60,18 @@ test('wallet rejection is preserved for the application and signing blocks a wro
   mockRpc(t, ({method}) => ({eth_chainId:'0x107d',eth_getBlockByNumber:{hash:genesis},eth_getCode:'0x6000'})[method])
   await assert.rejects(connect(),{code:4001})
   await assert.rejects(signer(address,()=>assert.fail('Must not request signing')), /Select Bradbury Phase 2/)
+})
+
+test('an interrupted broadcast resumes only from a matching successful consensus envelope', async () => {
+  const hash = '0x' + '1'.repeat(64)
+  const txId = '0x' + '2'.repeat(64)
+  const topic = id('NewTransaction(bytes32,address,address)')
+  const log = {address, topics:[topic, txId]}
+  const receipt = {status:'0x1', transactionHash:hash, to:address, logs:[log]}
+  assert.equal(await broadcastConsensusId(hash, receipt, address), txId)
+  assert.equal(await broadcastConsensusId(hash, {...receipt,status:'0x0'}, address), null)
+  assert.equal(await broadcastConsensusId(hash, {...receipt,transactionHash:txId}, address), null)
+  assert.equal(await broadcastConsensusId(hash, {...receipt,to:'0x0'}, address), null)
+  assert.equal(await broadcastConsensusId(hash, {...receipt,logs:[{...log,address:'0x0'}]}, address), null)
+  assert.equal(await broadcastConsensusId(hash, {...receipt,logs:[log,{...log,topics:[topic,hash]}]}, address), null)
 })
