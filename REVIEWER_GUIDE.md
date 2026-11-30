@@ -22,3 +22,7 @@ Open the [public workspace](https://shiftquorum-genlayer.vercel.app/) and follow
 The [synthetic event fixture](fixtures/community-repair.json) gives two hard-valid allocations. For revision, move the incumbent welcome participant's start to 10:00 and move the setup task to 10:00–11:00, leaving a feasible schedule. For conflict, change the repair task's required skill to `unavailable`.
 
 For an independent snapshot, run `node scripts/verify-event.mjs WORKSPACE EVENT [GENLAYER_TX_HASH...]`. It reads every finalized schedule and its input snapshot, the latest attempt, the next version lookup, and the specified transaction receipts.
+
+## Polished reviewer links
+
+On the revised Hosted Studio reviewer deployment, open the landing page and choose **Successful Recovery** or **No Feasible Recovery**. The compact links are `/?recovery=maple-left` and `/?recovery=reed-left`. They open the bundled synthetic event and require no wallet. From the no-fit result, open **Schedule V2** to see **Uncovered shifts**. The board omits those shifts from the departed volunteer’s lane and marks them as needing a replacement. This display uses the finalized recovery record and preserves the original schedule snapshot.

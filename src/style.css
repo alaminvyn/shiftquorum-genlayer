@@ -86,3 +86,12 @@
   .recovery-diff td:last-child { padding-right: 15px; }
   .recovery-preference { font-size: 11px; }
 }
+
+.milestone-intro { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px 24px; padding:17px 22px; border-left:3px solid var(--papaya); }
+.milestone-intro h2 { font-size:1.25rem; }
+.milestone-intro p { max-width:72ch; font-size:14px; margin-top:5px; }
+.milestone-intro a { padding:7px 10px; border:1px solid var(--border); border-radius:8px; font-size:13px; font-weight:650; text-decoration:none; background:#fff7f2; }
+.milestone-intro a:hover { border-color:#d58a6e; }
+.board-uncovered { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; padding:13px 16px; background:#fff8e8; border-bottom:1px solid #f1d9a5; color:#784c0e; }
+.board-uncovered h3 { font-size:1rem; }
+.board-uncovered button { white-space:normal; text-align:left; font-size:13px; border-color:#e9c588; }

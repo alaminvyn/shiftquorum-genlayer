@@ -82,3 +82,9 @@ Before submission, attach the public-testnet deployment, both finalized recovery
 ### Reviewer preview
 
 The preview uses the Hosted Studio profile and opens Recovery for the verified demo event. Select either recovery in the history to see the finalized assignment comparison and its independently matched Studio receipt. No wallet is required. Studio simulates consensus. Public-testnet verification and submission eligibility remain unconfirmed.
+
+### Final reviewer polish
+
+The revised preview adds a short Milestone V1 introduction, direct links to both recovery outcomes, and an uncovered-shifts area on the stale schedule board. Browser checks validated both receipt links and confirmed that Schedule V1 has no uncovered-shifts overlay. The title is **ShiftQuorum V1 Intelligent Schedule Recovery**.
+
+For the revised preview build, set `VITE_SHIFTQUORUM_NETWORK=studionet` and `VERCEL_PREVIEW_FEEDBACK_ENABLED=0` on that deployment. The current public preview remains the published reviewer fallback until the revised build is approved and anonymously verified. The proposed `shiftquorumv1.vercel.app` hostname is pending assignment.

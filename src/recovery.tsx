@@ -1,6 +1,7 @@
+import studioDemo from './studio-demo.json'
 import { useEffect, useState } from 'react'
 import { clock, recoveryRows, recoverySnapshotsMatch, withdrawalOptions, type EventInput, type EventMeta, type Recovery, type RecoveryPage, type Schedule } from './model'
-import { client, explorer, read, validHash, type Hex } from './network'
+import { client, explorer, network, read, validHash, type Hex } from './network'
 import { recoveryReceiptMatches } from './recovery-proof'
 
 type Target = {workspace: string; event: string}
@@ -93,7 +94,12 @@ function RecoveryDetail({contract, target, record, hash, openSchedule}: {
 }
 
 export function RecoveryWorkspace({target, contract, meta, event, schedule, canRecover, hasDraft, pending, receiptFor, onRecover, openSchedule}: Props) {
-  const deepLink = idPattern.test(requestedRecovery) && query.get('workspace') === target.workspace && query.get('event') === target.event ? requestedRecovery : ''
+  const explicitEvent = query.has('workspace') || query.has('event')
+  const scopedLink = explicitEvent
+    ? query.get('workspace') === target.workspace && query.get('event') === target.event
+    : network.simulation && contract.toLowerCase() === studioDemo.contract.toLowerCase()
+      && target.workspace === studioDemo.workspace && target.event === studioDemo.event
+  const deepLink = idPattern.test(requestedRecovery) && scopedLink ? requestedRecovery : ''
   const [volunteer, setVolunteer] = useState('')
   const [selected, setSelected] = useState(deepLink)
   const [records, setRecords] = useState<Recovery[]>([])

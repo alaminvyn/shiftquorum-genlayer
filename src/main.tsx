@@ -33,27 +33,37 @@ const initialTarget = () => {
   return idPattern.test(workspace) && idPattern.test(event) ? {workspace, event} : null
 }
 
-function Board({event, schedule, onTask}: {event: EventInput; schedule: Schedule | null; onTask: (task: Task) => void}) {
+function Board({event, schedule, uncovered, onTask}: {event: EventInput; schedule: Schedule | null; uncovered: string[]; onTask: (task: Task) => void}) {
+  const uncoveredTasks = event.tasks.filter(task => uncovered.includes(task.id))
+  const assigned = (task: Task, participant: string) => !uncovered.includes(task.id) && schedule?.assignments[task.id] === participant
+  const workload = (person: Person) => (schedule?.workload[person.id] ?? 0) - uncoveredTasks
+    .filter(task => schedule?.assignments[task.id] === person.id)
+    .reduce((sum, task) => sum + task.end - task.start, 0)
   const first = event.tasks.length ? Math.floor(Math.min(...event.tasks.map(task => task.start)) / 60) * 60 : 540
   const end = Math.min(1440, Math.max(first + 180, ...event.tasks.map(task => Math.ceil(task.end / 60) * 60)))
   const hours = Array.from({length: Math.ceil((end - first) / 60)}, (_, index) => first + index * 60)
   const offset = (time: number) => (time - first) / (end - first) * 100
   if (!event.people.length) return <div className="empty"><h3>Make room for your team</h3><p>Add people and their availability to start planning.</p></div>
-  return <><div className="board-scroll"><div className="board">
+  return <>{!!uncoveredTasks.length && <section className="board-uncovered" aria-label="Uncovered shifts">
+    <h3>Uncovered shifts</h3>
+    {uncoveredTasks.map(task => <button key={task.id} onClick={() => onTask(task)}>
+      {task.title} · {clock(task.start)}–{clock(task.end)}
+    </button>)}
+  </section>}<div className="board-scroll"><div className="board">
     <div className="lane"><div className="lane-name column-name">Participant</div><div className="timebar">{hours.map(hour => <span key={hour} style={{left: offset(hour) + '%'}}>{clock(hour)}</span>)}</div></div>
     {event.people.map((person, index) => <div className="lane" key={person.id}>
-      <div className="lane-name"><span className={'avatar tone-' + index % 4}>{person.alias.slice(0, 2).toUpperCase()}</span><div><strong>{person.alias}</strong><small>{schedule ? `${schedule.workload[person.id] ?? 0} / ${person.limit} min` : `Up to ${person.limit} min`}</small></div></div>
+      <div className="lane-name"><span className={'avatar tone-' + index % 4}>{person.alias.slice(0, 2).toUpperCase()}</span><div><strong>{person.alias}</strong><small>{schedule ? `${workload(person)} / ${person.limit} min` : `Up to ${person.limit} min`}</small></div></div>
       <div className="track" style={{backgroundSize: `calc(100% / ${hours.length}) 100%`}}>
-        {event.tasks.filter(task => schedule?.assignments[task.id] === person.id).map(task => <button key={task.id} className={'task-block tone-' + index % 4} style={{left: offset(task.start) + '%', width: offset(task.end) - offset(task.start) + '%'}} onClick={() => onTask(task)} title={task.title}><strong>{task.title}</strong><small>{clock(task.start)}–{clock(task.end)}</small></button>)}
+        {event.tasks.filter(task => assigned(task, person.id)).map(task => <button key={task.id} className={'task-block tone-' + index % 4} style={{left: offset(task.start) + '%', width: offset(task.end) - offset(task.start) + '%'}} onClick={() => onTask(task)} title={task.title}><strong>{task.title}</strong><small>{clock(task.start)}–{clock(task.end)}</small></button>)}
       </div>
     </div>)}
   </div></div>
   <div className="agenda">
     {event.people.map((person, index) => {
-      const slots = event.tasks.filter(task => schedule?.assignments[task.id] === person.id).sort((a, b) => a.start - b.start)
+      const slots = event.tasks.filter(task => assigned(task, person.id)).sort((a, b) => a.start - b.start)
       return <section className="agenda-lane" key={person.id} aria-label={person.alias}>
         <div className="agenda-person"><span className={'avatar tone-' + index % 4}>{person.alias.slice(0, 2).toUpperCase()}</span>
-          <div><strong>{person.alias}</strong><small>{schedule ? `${schedule.workload[person.id] ?? 0} / ${person.limit} min` : `Up to ${person.limit} min`}</small></div>
+          <div><strong>{person.alias}</strong><small>{schedule ? `${workload(person)} / ${person.limit} min` : `Up to ${person.limit} min`}</small></div>
         </div>
         {slots.map(task => <button className={'agenda-slot tone-' + index % 4} key={task.id} onClick={() => onTask(task)}>
           <strong>{task.title}</strong><small>{clock(task.start)}–{clock(task.end)}</small>
@@ -284,6 +294,8 @@ function App() {
   const inEvent = view !== 'My events'
   const certifiedConflict = attempt?.status === 'infeasible' && attempt.revision === meta?.revision ? attempt : null
   const noFit = attempt?.status === 'no_fit' && attempt.revision === meta?.revision ? attempt : null
+  const uncovered = noFit?.version === version ? noFit.uncovered : []
+  const studioReviewer = network.simulation && isDemo && target?.workspace === studioDemo.workspace && target.event === studioDemo.event
   const accessHint = !account ? (inEvent && target ? 'Connect a wallet to create an event. Only this event’s owner can edit it or generate schedules.' : 'Connect a wallet to create an event.') : inEvent && target && owner && !canEdit ? 'Only this event’s owner can edit it or generate schedules. You can create your own event.' : ''
   const conflictTx = isDemo && attempt?.status === 'infeasible' ? demoTransactions.conflict : undefined
 
@@ -311,6 +323,15 @@ function App() {
         load({workspace: own, event: newId()}); setDraft(emptyEvent()); setModal('event')
       })}>+ New event</button>}</div></section>
 
+      {studioReviewer && <section className="surface milestone-intro" aria-labelledby="milestone-title">
+        <div><h2 id="milestone-title">Milestone V1</h2>
+          <p>When a volunteer withdraws, ShiftQuorum replaces up to two shifts while protecting every other assignment. GenLayer validators weigh volunteer preferences when multiple repairs fit. If no repair fits, the board marks the uncovered shifts.</p>
+        </div>
+        <nav className="actions" aria-label="Reviewer scenarios">
+          <a href="/?recovery=maple-left">Successful Recovery</a>
+          <a href="/?recovery=reed-left">No Feasible Recovery</a>
+        </nav>
+      </section>}
       {network.simulation && <div className="notice"><strong>Hosted Studio simulation.</strong> These receipts show simulated consensus. Public-testnet verification is pending access to a supported Intelligent Contract RPC.</div>}
       {!contract && <div className="notice">The {network.label} contract address is awaiting configuration. Published events will be available here after deployment.</div>}
       {mayDeploy && !contract && <button disabled={!account || busy || active} onClick={() => void run(async () => {
@@ -357,7 +378,7 @@ function App() {
         <button className="primary" disabled={!contract || !account || !target || !canEdit || !meta || !current?.tasks.length || !!draft || active || busy} aria-describedby={accessHint ? 'workspace-access' : undefined} onClick={() => void run(async () => {
           if (target && meta) await write('Generate schedule', 'generate', [target.workspace, target.event, meta.revision, meta.version, newId()])
         })}>Generate schedule</button></div></div>
-        {boardEvent ? <Board event={boardEvent} schedule={published?.schedule ?? null} onTask={setDetails}/> : <div className="empty calendar-empty"><div className="motif" aria-hidden="true"><i/><i/><i/><i/><i/></div><h3>{target ? (loading && contract ? 'Loading event…' : 'Schedule unavailable') : 'Plan your first event'}</h3><p>{target ? (loading && contract ? 'Reading current event inputs.' : 'Open a finalized event or create one from your workspace.') : 'Bring tasks, availability, and preferences together in one place.'}</p></div>}
+        {boardEvent ? <Board event={boardEvent} schedule={published?.schedule ?? null} uncovered={uncovered} onTask={setDetails}/> : <div className="empty calendar-empty"><div className="motif" aria-hidden="true"><i/><i/><i/><i/><i/></div><h3>{target ? (loading && contract ? 'Loading event…' : 'Schedule unavailable') : 'Plan your first event'}</h3><p>{target ? (loading && contract ? 'Reading current event inputs.' : 'Open a finalized event or create one from your workspace.') : 'Bring tasks, availability, and preferences together in one place.'}</p></div>}
       </section>}
       {view === 'Recovery' && (contract && target && meta ? <RecoveryWorkspace key={target.workspace + '/' + target.event} target={target} contract={contract} meta={meta}
         event={published?.event ?? null} schedule={version === meta.version ? published?.schedule ?? null : null} canRecover={canEdit} hasDraft={!!draft} pending={busy || active}
@@ -403,7 +424,7 @@ function App() {
     }}><label>Event title<input name="title" defaultValue={live.title} maxLength={80} required/></label><label>Date<input name="date" type="date" defaultValue={live.date} required/></label><label>Time zone · fixed UTC offset<input name="zone" defaultValue={live.zone} required/></label><p className="privacy">Event data is public and permanent. Use aliases. Leave out real names, contact details, addresses, health information, and confidential details.</p>{error && <p role="alert" className="error">{error}</p>}<button className="primary">Apply details</button></form></Panel>}
     {person && <Panel title={person.alias ? 'Edit participant' : 'Add participant'} close={close}><p className="privacy">Use aliases and keep personal details and sensitive reasons offchain.</p>{error && <p role="alert" className="error">{error}</p>}<PersonEditor person={person} save={savePerson} remove={live?.people.some(item => item.id === person.id) ? () => {setDraft({...live!, people: live!.people.filter(item => item.id !== person.id)}); close()} : undefined}/></Panel>}
     {task && <Panel title={task.title ? 'Edit task' : 'Add task'} close={close}>{error && <p role="alert" className="error">{error}</p>}<TaskEditor task={task} save={saveTask} remove={live?.tasks.some(item => item.id === task.id) ? () => {setDraft({...live!, tasks: live!.tasks.filter(item => item.id !== task.id)}); close()} : undefined}/></Panel>}
-    {details && <Panel title={details.title} close={close}><p>{clock(details.start)}–{clock(details.end)} · {details.end - details.start} minutes</p><p>Assigned to {published?.event.people.find(item => item.id === published.schedule.assignments[details.id])?.alias}</p><p>{details.skills.length ? 'Required skills · ' + details.skills.join(', ') : 'No required skills'}</p></Panel>}
+    {details && <Panel title={details.title} close={close}><p>{clock(details.start)}–{clock(details.end)} · {details.end - details.start} minutes</p><p>{uncovered.includes(details.id) ? 'Uncovered · replacement needed' : published?.event.people.find(item => item.id === published.schedule.assignments[details.id])?.alias ?? 'Unassigned'}</p><p>{details.skills.length ? 'Required skills · ' + details.skills.join(', ') : 'No required skills'}</p></Panel>}
   </div>
 }
 
