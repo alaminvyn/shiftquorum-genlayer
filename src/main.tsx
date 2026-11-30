@@ -1,21 +1,30 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { client, connect, explorer, fees, read, rpc, signer, succeeded, switchNetwork, validAddress, wallet, type Hex, type Receipt } from './network'
+import { client, connect, explorer, fees, network, read, rpc, signer, succeeded, switchNetwork, validAddress, validHash, wallet, writeFees, type Hex, type Receipt } from './network'
 import { clock, eligible, emptyEvent, inputError, minute, newId, splitSkills, type Attempt, type EventInput, type EventMeta, type Person, type Schedule, type Task } from './model'
+import { RecoveryWorkspace } from './recovery'
 import deployment from './deployment.json'
 import './style.css'
 
-type View = 'My events' | 'Schedule' | 'People' | 'Tasks' | 'History'
+type View = 'My events' | 'Schedule' | 'People' | 'Tasks' | 'Recovery' | 'History'
 type Target = {workspace: string; event: string}
 type TxHash = Parameters<typeof client.getTransaction>[0]['hash']
-type Activity = {hash: TxHash; label: string; target?: Target}
-const views: [View, string][] = [['My events', '◫'], ['Schedule', '▤'], ['People', '♧'], ['Tasks', '≡'], ['History', '↶']]
+type Activity = {hash: TxHash; label: string; target?: Target; recovery?: string; contract?: Hex}
+const views: [View, string][] = [['My events', '◫'], ['Schedule', '▤'], ['People', '♧'], ['Tasks', '≡'], ['Recovery', '⇄'], ['History', '↶']]
 const idPattern = /^[a-z0-9_-]{1,40}$/
 const stored = <T,>(key: string, fallback: T): T => { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback } catch { return fallback } }
-const address = validAddress(deployment.contract) ? deployment.contract : validAddress(import.meta.env.VITE_SHIFTQUORUM_CONTRACT || '') ? import.meta.env.VITE_SHIFTQUORUM_CONTRACT as Hex : null
+const configuredAddress = import.meta.env.VITE_SHIFTQUORUM_CONTRACT ?? ''
+const address = validAddress(configuredAddress) ? configuredAddress : !network.supportsRecovery && validAddress(deployment.contract) ? deployment.contract : null
 const query = new URLSearchParams(location.search)
-const demo = {workspace: deployment.demoWorkspace, event: deployment.demoEvent}
-const mayDeploy = import.meta.env.DEV && query.has('deploy')
+const demo = network.supportsRecovery ? {workspace: import.meta.env.VITE_SHIFTQUORUM_DEMO_WORKSPACE ?? '', event: import.meta.env.VITE_SHIFTQUORUM_DEMO_EVENT ?? ''}
+  : {workspace: deployment.demoWorkspace, event: deployment.demoEvent}
+const mayDeploy = import.meta.env.DEV && network.supportsRecovery && query.has('deploy')
+const storageScope = network.supportsRecovery ? `.${network.simulation ? 'studio' : 'phase3'}` : ''
+const activityKey = `sq.activity${storageScope}`
+const eventsKey = `sq.events${storageScope}`
+const contractKey = `sq.local-contract${storageScope}`
+const receiptsKey = `sq.recovery-receipts${storageScope}`
+const recoveryKey = (contract: Hex, target: Target, request: string) => `${contract.toLowerCase()}/${target.workspace}/${target.event}/${request}`
 const querySafeEvent = () => new URLSearchParams(location.search).get('event')
 const initialTarget = () => {
   const workspace = query.get('workspace') ?? demo.workspace
@@ -95,12 +104,13 @@ function TaskEditor({task, save, remove}: {task: Task; save: (task: Task) => voi
 }
 
 function App() {
-  const [view, setView] = useState<View>('Schedule')
+  const [view, setView] = useState<View>(() => network.supportsRecovery && idPattern.test(query.get('recovery') ?? '') ? 'Recovery' : 'Schedule')
   const [account, setAccount] = useState<Hex | null>(null)
-  const [activity, setActivity] = useState<Activity | null>(() => stored('sq.activity', null))
+  const [activity, setActivity] = useState<Activity | null>(() => stored(activityKey, null))
   const [target, setTarget] = useState<Target | null>(initialTarget)
-  const [contract, setContract] = useState<Hex | null>(() => address || (mayDeploy ? stored('sq.local-contract', null) : null))
-  const [events, setEvents] = useState<(Target & {title: string})[]>(() => stored('sq.events', []))
+  const [contract, setContract] = useState<Hex | null>(() => address || (mayDeploy ? stored(contractKey, null) : null))
+  const [events, setEvents] = useState<(Target & {title: string})[]>(() => stored(eventsKey, []))
+  const [recoveryReceipts, setRecoveryReceipts] = useState<Record<string, Hex>>(() => stored(receiptsKey, {}))
   const [meta, setMeta] = useState<EventMeta | null>(null)
   const [current, setCurrent] = useState<EventInput | null>(null)
   const [draft, setDraft] = useState<EventInput | null>(null)
@@ -145,7 +155,7 @@ function App() {
     setLoading(true)
     void (async () => {
       const params = [target.workspace, target.event]
-      const [nextMeta, nextOwner] = await Promise.all([read<EventMeta>(contract, 'event', params), read<string>(contract, 'owner', [target.workspace], false)])
+      const [nextMeta, nextOwner] = await Promise.all([read<EventMeta>(contract, 'event', params), account ? read<string>(contract, 'owner', [target.workspace], false) : null])
       if (canceled) return
       setMeta(nextMeta); setOwner(nextOwner)
       const [next, last] = nextMeta ? await Promise.all([
@@ -156,12 +166,12 @@ function App() {
       setCurrent(next); setAttempt(last)
       if (next) setEvents(previous => {
         const updated = [...previous.filter(item => item.workspace !== target.workspace || item.event !== target.event), {...target, title: next.title}]
-        localStorage.setItem('sq.events', JSON.stringify(updated))
+        localStorage.setItem(eventsKey, JSON.stringify(updated))
         return updated
       })
     })().catch(reason => {if (!canceled) setError(String(reason.message ?? reason))}).finally(() => {if (!canceled) setLoading(false)})
     return () => {canceled = true}
-  }, [contract, reload, target])
+  }, [account, contract, reload, target])
 
   useEffect(() => {
     setPublished(null)
@@ -174,7 +184,7 @@ function App() {
       if (!canceled && schedule && event) setPublished({schedule, event})
     })().catch(reason => {if (!canceled) setError(String(reason.message ?? reason))})
     return () => {canceled = true}
-  }, [contract, target, version])
+  }, [contract, reload, target, version])
 
   useEffect(() => {
     if (!activity) return
@@ -187,11 +197,19 @@ function App() {
         if (canceled) return
         setReceipt(transaction)
         if (transaction.statusName === 'FINALIZED') {
-          setState(succeeded(transaction) ? 'Finalized on Bradbury.' : 'Finalized without successful contract execution.')
+          setState(succeeded(transaction) ? network.simulation ? 'Finalized in Studio simulation.' : 'Finalized on Bradbury.' : 'Finalized without successful contract execution.')
           if (succeeded(transaction)) {
             if (activity.label === 'Deploy contract' && mayDeploy && transaction.recipient && validAddress(transaction.recipient)) {
               setContract(transaction.recipient)
-              localStorage.setItem('sq.local-contract', JSON.stringify(transaction.recipient))
+              localStorage.setItem(contractKey, JSON.stringify(transaction.recipient))
+            }
+            if (activity.recovery && activity.contract && activity.target) {
+              const key = recoveryKey(activity.contract, activity.target, activity.recovery)
+              setRecoveryReceipts(previous => {
+                const next = {...previous, [key]: activity.hash}
+                localStorage.setItem(receiptsKey, JSON.stringify(next))
+                return next
+              })
             }
             if (activity.label === 'Save event' && activity.target?.event === querySafeEvent()) setDraft(null)
             setSelected(null)
@@ -219,28 +237,29 @@ function App() {
   async function run(action: () => Promise<void>) {
     setBusy(true); setError('')
     try {await action()} catch (reason) {
-      setState(previous => previous.startsWith('Awaiting') || previous.startsWith('Checking Bradbury') ? '' : previous)
+      setState(previous => previous.startsWith('Awaiting') || previous.startsWith('Checking ') ? '' : previous)
       const value = reason as {code?: number; message?: string}
       setError(value.code === 4001 ? 'Wallet request canceled.' : value.message ?? String(reason))
     } finally {setBusy(false)}
   }
-  function track(hash: Hex, label: string) {
-    if (!/^0x[0-9a-f]{64}$/i.test(hash)) throw Error("Invalid transaction ID returned by Bradbury.")
-    const next = {hash: hash as TxHash, label, target: target ?? undefined}
-    localStorage.setItem('sq.activity', JSON.stringify(next))
-    setReceipt(null); setResolution(''); setActivity(next); setState('Submitted to Bradbury.')
+  function track(hash: Hex, label: string, recovery?: string) {
+    if (!validHash(hash)) throw Error('The network returned an invalid transaction ID.')
+    const next = {hash: hash as TxHash, label, target: target ?? undefined, recovery, contract: contract ?? undefined}
+    localStorage.setItem(activityKey, JSON.stringify(next))
+    setReceipt(null); setResolution(''); setActivity(next); setState(`Submitted to ${network.label}.`)
   }
-  async function write(label: string, method: string, args: (string | number)[]) {
+  async function write(label: string, method: string, args: (string | number)[], recovery?: string) {
     if (!contract || !account) throw Error('Connect a wallet to the deployed workspace first.')
-    setState('Checking Bradbury and live fees.')
+    setState(`Checking ${network.label} and live fees.`)
     const signed = await signer(account, () => setState('Awaiting wallet confirmation.'))
-    const quote = await fees()
-    track(await signed.writeContract({address: contract, functionName: method, args, fees: quote}), label)
+    const quote = await writeFees(signed, contract, method, args)
+    track(await signed.writeContract({address: contract, functionName: method, args, fees: quote}), label, recovery)
   }
   function load(next: Target) {
     setTarget(next); setCurrent(null); setDraft(null); setMeta(null); setOwner(null); setAttempt(null); setSelected(null); setView('Schedule')
     const url = new URL(location.href)
     url.searchParams.set('workspace', next.workspace); url.searchParams.set('event', next.event)
+    url.searchParams.delete('recovery'); url.searchParams.delete('tx')
     history.replaceState(null, '', url)
   }
   function savePerson(value: Person) {
@@ -258,11 +277,12 @@ function App() {
     else {setDraft(updated); close()}
   }
   const boardEvent = published?.event ?? live
-  const isDemo = target?.workspace === demo.workspace && target.event === demo.event
-  const demoTransactions = deployment.demoTransactions as Record<string, string>
+  const isDemo = !!target && target.workspace === demo.workspace && target.event === demo.event
+  const demoTransactions: Record<string, string> = network.supportsRecovery ? {} : deployment.demoTransactions
   const scheduleTx = isDemo && published ? demoTransactions[String(version)] : undefined
   const inEvent = view !== 'My events'
   const certifiedConflict = attempt?.status === 'infeasible' && attempt.revision === meta?.revision ? attempt : null
+  const noFit = attempt?.status === 'no_fit' && attempt.revision === meta?.revision ? attempt : null
   const accessHint = !account ? (inEvent && target ? 'Connect a wallet to create an event. Only this event’s owner can edit it or generate schedules.' : 'Connect a wallet to create an event.') : inEvent && target && owner && !canEdit ? 'Only this event’s owner can edit it or generate schedules. You can create your own event.' : ''
   const conflictTx = isDemo && attempt?.status === 'infeasible' ? demoTransactions.conflict : undefined
 
@@ -270,8 +290,8 @@ function App() {
     <aside className="sidebar">
       <a className="brand" href="/" aria-label="ShiftQuorum home"><img src="/brand/logo.svg" alt=""/><strong>ShiftQuorum</strong></a>
       <div className="side-label">Workspace</div>
-      <nav aria-label="Workspace">{views.map(([name, icon]) => <button key={name} className={view === name ? 'nav-active' : ''} onClick={() => setView(name)} aria-current={view === name ? 'page' : undefined}><span aria-hidden="true">{icon}</span>{name}</button>)}</nav>
-      <div className="sidebar-end"><span className="network-dot"/> Bradbury Phase 2</div>
+      <nav aria-label="Workspace">{views.filter(([name]) => name !== 'Recovery' || network.supportsRecovery).map(([name, icon]) => <button key={name} className={view === name ? 'nav-active' : ''} onClick={() => setView(name)} aria-current={view === name ? 'page' : undefined}><span aria-hidden="true">{icon}</span>{name}</button>)}</nav>
+      <div className="sidebar-end"><span className="network-dot"/> {network.label}</div>
     </aside>
     <main><header className="topbar"><span><strong>Workspace</strong><span className="crumb"> / {view}</span></span><div className="actions">
       {account && <button onClick={() => void run(switchNetwork)}>Network</button>}
@@ -282,15 +302,16 @@ function App() {
         <h1>{inEvent ? live?.title || (isDemo ? 'Public demo workspace' : 'ShiftQuorum') : 'My events'}</h1>
         {inEvent && isDemo && live && <p className="workspace-label">Public demo workspace</p>}
         {inEvent && live && <p>{live.date} · {live.zone}</p>}
-        <p className="intro-description">ShiftQuorum uses AI to propose shifts around availability, skills, and preferences. GenLayer validators independently review each schedule before it is finalized.</p>
-        {accessHint && <p id="workspace-access">{accessHint}</p>}
-      </div><div className="actions"><button onClick={() => setModal('open')}>Open event</button><button className="primary" disabled={!account || !contract || active} aria-describedby={!account ? 'workspace-access' : undefined} onClick={() => void run(async () => {
+        {view !== 'Recovery' && <p className="intro-description">ShiftQuorum uses AI to propose shifts around availability, skills, and preferences. GenLayer validators independently review each schedule before it is finalized.</p>}
+        {accessHint && view !== 'Recovery' && <p id="workspace-access">{accessHint}</p>}
+      </div><div className="actions"><button onClick={() => setModal('open')}>Open event</button>{view !== 'Recovery' && <button className="primary" disabled={!account || !contract || active} aria-describedby={accessHint ? 'workspace-access' : undefined} onClick={() => void run(async () => {
         const own = account!.toLowerCase().slice(2)
         if (!await read<string>(contract!, 'owner', [own], false)) {await write('Create workspace', 'create_workspace', [own]); return}
         load({workspace: own, event: newId()}); setDraft(emptyEvent()); setModal('event')
-      })}>+ New event</button></div></section>
+      })}>+ New event</button>}</div></section>
 
-      {!contract && <div className="notice">The Bradbury contract address is awaiting configuration. Published events will be available here after deployment.</div>}
+      {network.simulation && <div className="notice"><strong>Hosted Studio simulation.</strong> Activity here is test evidence.</div>}
+      {!contract && <div className="notice">The {network.label} contract address is awaiting configuration. Published events will be available here after deployment.</div>}
       {mayDeploy && !contract && <button disabled={!account || busy || active} onClick={() => void run(async () => {
         const {default: code} = await import('../contracts/shiftquorum.py?raw')
         const signed = await signer(account!, () => setState('Awaiting wallet confirmation.'))
@@ -302,16 +323,18 @@ function App() {
           setDraft(fixture as EventInput)
         })}>Load scheduling fixture</button>}
       </div>}
-      {error && !modal && !person && !task && <p className="notice error" role="alert">{error}</p>}
+      {error && !modal && !person && !task && <div className="notice activity"><p className="error" role="alert">{error}</p>
+        {target && contract && <button onClick={() => {setError(''); refresh(value => value + 1)}}>Refresh event reads</button>}
+      </div>}
       {(state || activity) && <div className="notice activity" aria-live="polite"><span><strong>{activity?.label}</strong> {state} {activity && <a href={explorer + '/tx/' + activity.hash} target="_blank" rel="noreferrer">View transaction ↗</a>}</span><div className="actions">
         {activity && resolution === 'Finalize' && receipt?.statusName !== 'FINALIZED' && <button disabled={!account || busy} onClick={() => void run(async () => {
           const signed = await signer(account!, () => setState('Awaiting wallet confirmation for finalization.'))
           const hash = await signed.finalizeTransaction({txId: activity.hash})
           setState('Finalization submitted.'); setResolution(''); localStorage.setItem('sq.finalization', hash)
         })}>Finalize transaction</button>}
-        {activity && (receipt?.statusName === 'FINALIZED' || receipt?.statusName === 'CANCELED' || state.startsWith('EVM transaction reverted')) && <button onClick={() => {setActivity(null); setState(''); localStorage.removeItem('sq.activity')}}>Dismiss</button>}
+        {activity && (receipt?.statusName === 'FINALIZED' || receipt?.statusName === 'CANCELED' || state.startsWith('EVM transaction reverted')) && <button onClick={() => {setActivity(null); setState(''); localStorage.removeItem(activityKey)}}>Dismiss</button>}
       </div></div>}
-      {inEvent && draft && target && <div className="notice activity"><span><strong>Unsaved changes</strong> · Save inputs on Bradbury before generating.</span><div className="actions"><button disabled={active || busy} onClick={() => {setDraft(null); setError('')}}>Discard</button><button className="primary" disabled={!canEdit || busy || active} onClick={() => void run(async () => {
+      {inEvent && draft && target && <div className="notice activity"><span><strong>Unsaved changes</strong> · Save inputs before generating.</span><div className="actions"><button disabled={active || busy} onClick={() => {setDraft(null); setError('')}}>Discard</button><button className="primary" disabled={!canEdit || busy || active} onClick={() => void run(async () => {
         const problem = inputError(draft)
         if (problem) throw Error(problem)
         await write('Save event', 'save_event', [target.workspace, target.event, meta?.revision ?? 0, JSON.stringify(draft)])
@@ -320,17 +343,30 @@ function App() {
         <strong>Certified scheduling conflict.</strong> No eligible participant for {current?.tasks.find(item => item.id === certifiedConflict.task)?.title ?? certifiedConflict.task} in input revision {certifiedConflict.revision}.{' '}
         {meta?.version ? `Schedule V${meta.version} remains finalized for earlier inputs. It does not resolve this conflict.` : 'No schedule was published.'}
       </div>}
+      {inEvent && noFit && <div className="notice warning recovery-alert" role="status"><span><strong>Schedule V{noFit.version} is stale.</strong>{' '}
+        {noFit.uncovered.map(id => current?.tasks.find(task => task.id === id)?.title ?? id).join(', ')} still needs coverage.</span>
+        {view !== 'Recovery' && <button onClick={() => setView('Recovery')}>Review withdrawal</button>}
+      </div>}
       {inEvent && draft && !!conflicts.length && <div className="notice warning"><strong>Draft conflict preview.</strong> No eligible participant for {conflicts.map(item => item.title).join(', ')}.</div>}
 
       {view === 'My events' && <section className="surface"><div className="section-head"><h2>Recent events</h2></div>{events.length ? events.map(item => <button className="event-row" key={item.workspace + item.event} onClick={() => load(item)}><strong>{item.title}</strong><span>Open →</span></button>) : <div className="empty"><h3>Your next event starts here</h3><p>Connect a wallet and create an event, or open a shared schedule.</p></div>}</section>}
       {view === 'Schedule' && <section className="surface">
         <div className="section-head"><div><h2>Schedule board</h2><p>{published ? `Finalized schedule V${version} · Input revision ${published.schedule.revision}${stale ? ' · Based on earlier inputs' : ''}` : version ? 'Loading the finalized assignment snapshot…' : 'Assignments appear after GenLayer finalizes a schedule.'}</p></div>
-        <div className="actions">{contract && <button onClick={() => setModal('technical')}>Schedule details</button>}{meta && meta.version > 0 && <button onClick={() => navigator.clipboard.writeText(location.href).then(() => setState('Event link copied.')).catch(() => setError('Unable to copy the link.'))}>Copy link</button>}
+        <div className="actions">{network.supportsRecovery && !!meta?.version && <button onClick={() => {setSelected(null); setView('Recovery')}}>Recover shifts</button>}{contract && <button onClick={() => setModal('technical')}>Schedule details</button>}{meta && meta.version > 0 && <button onClick={() => navigator.clipboard.writeText(location.href).then(() => setState('Event link copied.')).catch(() => setError('Unable to copy the link.'))}>Copy link</button>}
         <button className="primary" disabled={!contract || !account || !target || !canEdit || !meta || !current?.tasks.length || !!draft || active || busy} aria-describedby={accessHint ? 'workspace-access' : undefined} onClick={() => void run(async () => {
           if (target && meta) await write('Generate schedule', 'generate', [target.workspace, target.event, meta.revision, meta.version, newId()])
         })}>Generate schedule</button></div></div>
-        {boardEvent ? <Board event={boardEvent} schedule={published?.schedule ?? null} onTask={setDetails}/> : <div className="empty calendar-empty"><div className="motif" aria-hidden="true"><i/><i/><i/><i/><i/></div><h3>{target ? (loading && contract ? 'Loading event…' : 'Schedule unavailable') : 'Plan your first event'}</h3><p>{target ? (loading && contract ? 'Reading current event inputs from Bradbury.' : 'Open a finalized event or create one from your workspace.') : 'Bring tasks, availability, and preferences together in one place.'}</p></div>}
+        {boardEvent ? <Board event={boardEvent} schedule={published?.schedule ?? null} onTask={setDetails}/> : <div className="empty calendar-empty"><div className="motif" aria-hidden="true"><i/><i/><i/><i/><i/></div><h3>{target ? (loading && contract ? 'Loading event…' : 'Schedule unavailable') : 'Plan your first event'}</h3><p>{target ? (loading && contract ? 'Reading current event inputs.' : 'Open a finalized event or create one from your workspace.') : 'Bring tasks, availability, and preferences together in one place.'}</p></div>}
       </section>}
+      {view === 'Recovery' && (contract && target && meta ? <RecoveryWorkspace key={target.workspace + '/' + target.event} target={target} contract={contract} meta={meta}
+        event={published?.event ?? null} schedule={version === meta.version ? published?.schedule ?? null : null} canRecover={canEdit} hasDraft={!!draft} pending={busy || active}
+        receiptFor={request => recoveryReceipts[recoveryKey(contract, target, request)]}
+        openSchedule={next => {setSelected(next); setView('Schedule')}}
+        onRecover={participant => void run(async () => {
+          if (!canEdit || draft || published?.schedule.revision !== meta.revision || version !== meta.version) throw Error('Open the current finalized schedule before recovering shifts.')
+          const request = newId()
+          await write('Recover shifts', 'recover', [target.workspace, target.event, meta.revision, meta.version, request, participant], request)
+        })}/> : <section className="surface"><div className="section-head"><h2>Schedule recovery</h2></div><div className="empty"><p>{loading && contract ? 'Loading the finalized event…' : 'Open a finalized event to view or record a recovery.'}</p></div></section>)}
       {(view === 'People' || view === 'Tasks') && <section className="surface"><div className="section-head"><div><h2>{view === 'People' ? 'Participants' : 'Task slots'}</h2><p>{view === 'People' ? 'Aliases, availability, and scheduling preferences.' : 'Choose the times and skills each shift needs.'}</p></div><div className="actions">
       {canEdit && live && <button onClick={() => setModal('event')}>Event details</button>}
       <button className="primary" disabled={!live || !canEdit || active || (view === 'People' ? live.people.length >= 8 : live.tasks.length >= 8)} onClick={() => view === 'People' ? setPerson({id:newId(),alias:'',skills:[],availability:[[540,720]],limit:180,preference:''}) : setTask({id:newId(),title:'',skills:[],start:540,end:600})}>{view === 'People' ? '+ Add person' : '+ Add task'}</button></div></div>
@@ -344,7 +380,7 @@ function App() {
       <footer>ShiftQuorum <span>·</span> Make time work.</footer>
     </div></main>
     {modal === 'technical' && contract && <Panel title="Schedule details" close={close}>
-      <p>GenLayer Bradbury Phase 2 testnet</p>
+      <p>{network.simulation ? 'Hosted Studio simulation' : `GenLayer ${network.label} testnet`}</p>
       <div className="tech-links">
         <a href={explorer + '/address/' + contract} target="_blank" rel="noreferrer">View Intelligent Contract</a>
         {scheduleTx && <a href={explorer + '/tx/' + scheduleTx} target="_blank" rel="noreferrer">Schedule V{version} transaction</a>}

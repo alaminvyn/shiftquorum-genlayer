@@ -1,9 +1,53 @@
 export type Person = {id: string; alias: string; skills: string[]; availability: [number, number][]; limit: number; preference: string}
 export type Task = {id: string; title: string; skills: string[]; start: number; end: number}
 export type EventInput = {title: string; date: string; zone: string; people: Person[]; tasks: Task[]}
-export type EventMeta = {revision: number; version: number; count: number; last: string}
-export type Schedule = {revision: number; assignments: Record<string, string>; workload: Record<string, number>; request: string}
-export type Attempt = {revision: number; version: number; status: 'published' | 'infeasible'; task?: string}
+export type EventMeta = {revision: number; version: number; count: number; last: string; recoveries?: number}
+export type Schedule = {revision: number; assignments: Record<string, string>; workload: Record<string, number>; request: string; predecessor?: number}
+export type Recovery = {
+  kind: 'recovery'; status: 'repaired' | 'no_fit'; request: string; number: number;
+  revision: number; from_revision: number; version: number; from_version: number;
+  participant: string; affected: string[]; uncovered: string[]; replacements: Record<string, string>; feasible: number;
+}
+export type RecoveryPage = {records: Recovery[]; before: number}
+export type Attempt = {revision: number; version: number; status: 'published' | 'infeasible'; task?: string} | Recovery
+
+export function withdrawalOptions(event: EventInput, schedule: Schedule) {
+  return event.people.map(person => ({person, tasks: event.tasks.filter(task => schedule.assignments[task.id] === person.id)}))
+    .filter(({tasks}) => tasks.length > 0)
+}
+
+export function recoveryRows(event: EventInput, schedule: Schedule, record: Recovery) {
+  const people = new Map(event.people.map(person => [person.id, person]))
+  return [...event.tasks].sort((a, b) => a.start - b.start || a.id.localeCompare(b.id)).map(task => {
+    const previous = schedule.assignments[task.id]
+    const affected = record.affected.includes(task.id)
+    const next = affected ? record.replacements[task.id] : previous
+    return {task, previous: people.get(previous), next: people.get(next), affected}
+  })
+}
+
+export function recoverySnapshotsMatch(record: Recovery, event: EventInput, previous: Schedule, inputs: EventInput, next: Schedule | null) {
+  const sameIds = (a: string[], b: string[]) => {
+    const keys = new Set(b)
+    return a.length === keys.size && new Set(a).size === keys.size && a.every(key => keys.has(key))
+  }
+  const affected = Object.keys(previous.assignments).filter(task => previous.assignments[task] === record.participant)
+  if (previous.revision !== record.from_revision || record.revision !== record.from_revision + 1 ||
+    !sameIds(record.affected, affected) || affected.length < 1 || affected.length > 2) return false
+  const participant = inputs.people.find(person => person.id === record.participant)
+  const formerParticipant = event.people.find(person => person.id === record.participant)
+  if (!formerParticipant?.availability.length || !participant || participant.availability.length !== 0) return false
+  const expected = {...event, people: event.people.map(person => person.id === record.participant ? {...person, availability: []} : person)}
+  if (JSON.stringify(expected) !== JSON.stringify(inputs)) return false
+  if (record.status === 'no_fit') return record.from_version === record.version && record.feasible === 0 &&
+    !Object.keys(record.replacements).length && sameIds(affected, record.uncovered)
+  if (!next || record.version !== record.from_version + 1 || next.predecessor !== record.from_version ||
+    next.revision !== record.revision || next.request !== record.request || record.feasible < 1 || record.uncovered.length ||
+    !sameIds(Object.keys(record.replacements), affected) || !sameIds(Object.keys(next.assignments), Object.keys(previous.assignments))) return false
+  return Object.entries(previous.assignments).every(([task, member]) => previous.assignments[task] === record.participant
+    ? next.assignments[task] === record.replacements[task] && next.assignments[task] !== record.participant
+    : next.assignments[task] === member)
+}
 export const newId = () => crypto.randomUUID()
 export const today = () => new Date().toISOString().slice(0, 10)
 export const emptyEvent = (): EventInput => ({title: '', date: today(), zone: 'UTC', people: [], tasks: []})

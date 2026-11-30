@@ -1,5 +1,5 @@
-import { abi, createClient, isSuccessful } from 'genlayer-js'
-import { testnetBradbury } from 'genlayer-js/chains'
+import { abi, createClient, isSuccessful } from 'genlayer-js-legacy'
+import { testnetBradbury } from 'genlayer-js-legacy/chains'
 import { readFile } from 'node:fs/promises'
 
 const endpoint = 'https://rpc-bradbury.genlayer.com'

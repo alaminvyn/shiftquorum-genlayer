@@ -33,6 +33,22 @@ test('public state requests use finalized reads and decode the contract response
   assert.deepEqual(await read(address,'event',['workspace','event']),state)
 })
 
+test('finalized snapshot reads coalesce, while absent snapshots can appear later', async t => {
+  let requests = 0
+  let snapshot = ''
+  mockRpc(t, () => {
+    requests++
+    return {status: {code: 0}, data: Buffer.from(abi.calldata.encode(snapshot)).toString('hex')}
+  })
+  const load = () => read(address, 'schedule_at', ['workspace', 'recover-cache-test', 3])
+  assert.deepEqual(await Promise.all([load(), load(), load()]), [null, null, null])
+  assert.equal(requests, 1)
+  snapshot = JSON.stringify({revision: 4})
+  assert.deepEqual(await load(), {revision: 4})
+  assert.deepEqual(await load(), {revision: 4})
+  assert.equal(requests, 2)
+})
+
 test('wallet rejection is preserved for the application and signing blocks a wrong wallet network', async t => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
   t.after(() => descriptor ? Object.defineProperty(globalThis, 'window', descriptor) : delete globalThis.window)

@@ -1,61 +1,42 @@
-import { abi, createClient } from 'genlayer-js'
-import { testnetBradbury } from 'genlayer-js/chains'
+import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { abi, createClient } from 'genlayer-js'
+import { studionet, testnetBradbury } from 'genlayer-js/chains'
 
-const endpoint = 'https://rpc-bradbury.genlayer.com'
-const sender = '0x1111111111111111111111111111111111111111'
-const zero = '0x0000000000000000000000000000000000000000'
-const manager = '0x3F71AE080BD6270A91dBcc7960d88797828538E0'
+const profile = process.argv[2]
+assert.ok(profile === 'studionet' || profile === 'bradbury', 'Usage: node scripts/preflight.mjs studionet|bradbury')
+const studio = profile === 'studionet'
+const chain = studio ? studionet : testnetBradbury
+const endpoint = studio ? studionet.rpcUrls.default.http[0] : process.env.SHIFTQUORUM_TESTNET_RPC
+assert.ok(endpoint && new URL(endpoint).protocol === 'https:', 'Set the HTTPS Intelligent Contract RPC in SHIFTQUORUM_TESTNET_RPC')
 const genesis = '0x17d89764d4f4f963158fc4c5e8f2cb670c2837740b35f37081c12860c3df97e4'
+const manager = '0x0192C6C9482251790965B7136352B26234d81d79'
+const zero = '0x0000000000000000000000000000000000000000'
+
 async function rpc(method, params) {
-  const response = await fetch(endpoint, { method: 'POST', headers: {'content-type':'application/json'},
-    body: JSON.stringify({ jsonrpc:'2.0', id:1, method, params }), signal: AbortSignal.timeout(45000) })
+  const response = await fetch(endpoint, {method: 'POST', headers: {'content-type': 'application/json'},
+    body: JSON.stringify({jsonrpc: '2.0', id: 1, method, params}), signal: AbortSignal.timeout(14000)})
+  if (!response.ok) throw Error(`${method}: HTTP ${response.status}`)
   const body = await response.json()
-  if (body.error) {
-    const decoded = Buffer.from(body.error.data || '', 'hex').toString().match(/[ -~]{8,}/g)?.filter(part => /error|exit|panic|module|disab|llm/i.test(part) && !part.includes('cpython')).slice(-22).join(' | ')
-    throw Error(method + ': ' + (decoded || body.error.message).slice(0, 500))
-  }
+  if (body.error) throw Error(`${method}: ${String(body.error.message).slice(0, 600)}`)
   return body.result
 }
-const [id, block, managerCode] = await Promise.all([
-  rpc('eth_chainId', []), rpc('eth_getBlockByNumber', ['0x0', false]), rpc('eth_getCode', [manager, 'latest']),
-])
-if (id !== '0x107d' || block.hash !== genesis || managerCode === '0x') throw Error('Wrong network')
-const client = createClient({chain: testnetBradbury, endpoint})
-const fee = await client.estimateTransactionFees({leaderTimeunitsAllocation:300n, validatorTimeunitsAllocation:300n})
-console.log('Phase 2 identity verified; unsigned fee quote:', fee.feeValue.toString(), 'wei')
-const contract = await readFile(new URL('../contracts/shiftquorum.py', import.meta.url), 'utf8')
-const probe = contract.replace('        pass\n', `        def lead():
-            try:
-                return gl.nondet.exec_prompt('Return a JSON object with ok set to true.', response_format='json')
-            except Exception as error:
-                return {'error': repr(error)}
-        def validate(result):
-            return isinstance(result, gl.vm.Return) and result.calldata == {"ok": True}
-        try:
-            result = gl.vm.run_nondet(lead, validate)
-        except Exception as error:
-            raise gl.vm.UserError(repr(error))
-        if result != {"ok": True}:
-            raise gl.vm.UserError(repr(result))
-`)
-const calldata = abi.calldata.encode(abi.calldata.makeCalldataObject(undefined, [], undefined))
-const constant = probe.replace(/            try:[\s\S]+?        def validate/, '            return {"ok": True}\n        def validate')
-const textProbe = probe.replace("return gl.nondet.exec_prompt('Return a JSON object with ok set to true.', response_format='json')", "return {'ok': bool(gl.nondet.exec_prompt('Reply yes.'))}")
-const fixture = await readFile(new URL('../fixtures/community-repair.json', import.meta.url), 'utf8')
-const workflow = contract.replace('        pass\n', `        self.create_workspace("preflight")
-        self.save_event("preflight", "event", 0, ${JSON.stringify(fixture)})
-        self.generate("preflight", "event", 1, 0, "first")
-        require(self.schedule_at("preflight", "event", 1), "Missing schedule")
-`)
-const settled = await Promise.allSettled([['contract', contract], ['custom VM probe', constant], ['JSON LLM probe', probe], ['text LLM probe', textProbe], ['allocation workflow', workflow]].map(async ([label, code]) => {
-  const data = abi.transactions.serialize([code, calldata, false])
-  const result = await rpc('gen_call', [{type:'deploy',from:sender,to:zero,data,status:'finalized'}])
-  if (result.status?.code !== 0) throw Error(label + ': ' + JSON.stringify(result))
-  if (code !== contract) {
-    const vote = await rpc('gen_call', [{type:'deploy',from:sender,to:zero,data,status:'finalized',leader_public_data:result.leaderPublicData}])
-    if (vote.status?.code !== 0 || vote.nondetDisagreementCallNo != null) throw Error(label + ': validator rejected simulation')
-  }
-  console.log(label + ': unsigned execution passed')
-}))
-for (const result of settled) if (result.status === 'rejected') { console.error(result.reason); process.exitCode = 1 }
+
+assert.equal(Number(await rpc('eth_chainId', [])), chain.id, 'Wrong chain ID')
+if (studio) {
+  assert.equal(typeof (await rpc('sim_getFeeConfig', [])).enabled, 'boolean', 'Studio fee policy is unavailable')
+} else {
+  const [block, managerCode] = await Promise.all([rpc('eth_getBlockByNumber', ['0x0', false]), rpc('eth_getCode', [manager, 'latest'])])
+  assert.equal(block.hash, genesis, 'Wrong genesis')
+  assert.ok(managerCode && managerCode !== '0x', 'Bradbury Phase 3 AddressManager not found')
+}
+
+const code = await readFile(new URL('../contracts/shiftquorum.py', import.meta.url), 'utf8')
+const args = abi.calldata.encode(abi.calldata.makeCalldataObject(undefined, [], undefined))
+const result = await rpc('gen_call', [{type: 'deploy', from: '0x0000000000000000000000000000000000000001', to: zero,
+  data: abi.transactions.serialize([code, args, false])}])
+assert.ok(result === '00' || result === '0x00' || result?.status?.code === 0, `Unsigned constructor failed: ${JSON.stringify(result)}`)
+const client = createClient({chain, endpoint})
+const quote = await client.estimateTransactionFees({leaderTimeunitsAllocation: 300n, validatorTimeunitsAllocation: 300n})
+assert.ok(quote.distribution && quote.feeValue > 0n, 'Fee distribution or deposit is missing')
+console.log(`${studio ? 'Hosted Studio simulation' : 'Bradbury Phase 3'}: unsigned constructor succeeded. Quoted deposit ${quote.feeValue} wei.`)

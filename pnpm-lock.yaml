@@ -12,8 +12,11 @@ importers:
   .:
     dependencies:
       genlayer-js:
-        specifier: 2.0.0
-        version: 2.0.0(eslint@9.39.5(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.9.3)
+        specifier: 2.2.0
+        version: 2.2.0(eslint@9.39.5(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.9.3)
+      genlayer-js-legacy:
+        specifier: npm:genlayer-js@2.0.0
+        version: genlayer-js@2.0.0(eslint@9.39.5(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.9.3)
       react:
         specifier: 19.2.0
         version: 19.2.0
@@ -639,6 +642,9 @@ packages:
 
   genlayer-js@2.0.0:
     resolution: {integrity: sha512-TqwEdYJCFndNMgMsvv/uiBwGH7Qg/YaVWa776JeAof90NVppQUt+Wlqf7+RI12/67lsdNxJTN2BOL+ZHG02BLQ==}
+
+  genlayer-js@2.2.0:
+    resolution: {integrity: sha512-jj2Oy6N+P6wh7YBshc1PAYmtLkfk30FqUzaNhjaj/m+t9A5ZklwGFdMaMdT1unsNrbEwgLxnkfKGIL+lJYmhLg==}
 
   get-intrinsic@1.3.0:
     resolution: {integrity: sha512-9fSjSaos/fRIVIp+xSJlE6lfwhES7LNtKaCBIamHsjr2na1BiABJPo0mOjjz8GJDURarmCPGqaiVg5mfjb98CQ==}
@@ -1877,6 +1883,23 @@ snapshots:
   generator-function@2.0.1: {}
 
   genlayer-js@2.0.0(eslint@9.39.5(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.9.3):
+    dependencies:
+      eslint-plugin-import: 2.32.0(eslint@9.39.5(supports-color@7.2.0))(supports-color@7.2.0)
+      typescript-parsec: 0.3.4
+      viem: 2.58.4(typescript@5.9.3)
+    transitivePeerDependencies:
+      - '@typescript-eslint/parser'
+      - bufferutil
+      - eslint
+      - eslint-import-resolver-typescript
+      - eslint-import-resolver-webpack
+      - mppx
+      - supports-color
+      - typescript
+      - utf-8-validate
+      - zod
+
+  genlayer-js@2.2.0(eslint@9.39.5(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.9.3):
     dependencies:
       eslint-plugin-import: 2.32.0(eslint@9.39.5(supports-color@7.2.0))(supports-color@7.2.0)
       typescript-parsec: 0.3.4

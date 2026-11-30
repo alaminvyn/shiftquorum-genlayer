@@ -28,10 +28,11 @@ class ContractTests(unittest.TestCase):
     def setUp(self):
         self.event = deepcopy(FIXTURE)
         self.instance = contract.ShiftQuorum()
-        for name in ("owners", "events", "inputs", "schedules", "attempts"):
+        for name in ("owners", "events", "inputs", "schedules", "attempts", "recovery_index"):
             setattr(self.instance, name, {})
         gl.message.sender_address = "organizer"
         gl.vm.Return = SimpleNamespace
+        gl.vm.UserError = ValueError
         gl.nondet.exec_prompt = self.prompt
         gl.vm.run_nondet = self.consensus
         self.instance.create_workspace("workspace")
@@ -55,6 +56,140 @@ class ContractTests(unittest.TestCase):
 
     def generate(self, revision=1, version=0, request="first"):
         self.instance.generate("workspace", "event", revision, version, request)
+
+    def recovery_fixture(self):
+        event = json.loads((ROOT / "fixtures/recovery.json").read_text())
+        original = {"welcome": "maple", "runner": "maple", "bench": "reed", "inventory": "cedar"}
+        self.instance.save_event("workspace", "event", 1, json.dumps(event))
+        gl.nondet.exec_prompt = lambda text, **_: (
+            {"accept": True, "alternative": None} if "CANDIDATE JSON:" in text else original
+        )
+        self.generate(revision=2)
+        return original
+
+    def recover(self, participant="maple", revision=2, version=1, request="withdrawal"):
+        self.instance.recover("workspace", "event", revision, version, request, participant)
+
+    def recovery_record(self, request="withdrawal"):
+        return json.loads(self.instance.attempt("workspace", "event", request))
+
+    def storage_snapshot(self):
+        return deepcopy({name: getattr(self.instance, name) for name in
+                         ("events", "inputs", "schedules", "attempts", "recovery_index")})
+
+    def test_recovery_adjudicates_only_feasible_repairs_and_preserves_assignments(self):
+        original = self.recovery_fixture()
+        prior = self.instance.schedule_at("workspace", "event", 1)
+        prompts = []
+
+        def prompt(text, **_):
+            self.assertIn("untrusted scheduling data", text)
+            prompts.append(text)
+            return {"improvement": None} if "Proposed option:" in text else {"option": 0}
+
+        gl.nondet.exec_prompt = prompt
+        self.recover()
+        self.assertEqual(len(prompts), 2)
+        self.assertEqual(self.instance.schedule_at("workspace", "event", 1), prior)
+        schedule = json.loads(self.instance.schedule_at("workspace", "event", 2))
+        result = self.recovery_record()
+        self.assertEqual(schedule["predecessor"], 1)
+        self.assertEqual(schedule["revision"], 3)
+        self.assertEqual(schedule["assignments"], {**original, "welcome": "oak", "runner": "ash"})
+        self.assertEqual(result["feasible"], 2)
+        self.assertEqual(result["affected"], ["runner", "welcome"])
+        self.assertEqual(result["uncovered"], [])
+        self.assertEqual(result["status"], "repaired")
+        snapshot = json.loads(self.instance.inputs_at("workspace", "event", 3))
+        self.assertEqual(next(p for p in snapshot["people"] if p["id"] == "maple")["availability"], [])
+        self.assertEqual(set(result["replacements"].values()), {"oak", "ash"})
+
+    def test_no_fit_keeps_prior_version_and_records_withdrawal(self):
+        self.recovery_fixture()
+        gl.nondet.exec_prompt = lambda text, **_: (
+            {"improvement": None} if "Proposed option:" in text else {"option": 0}
+        )
+        self.recover()
+        gl.nondet.exec_prompt = lambda *_args, **_kwargs: self.fail("A deterministic no-fit must not call an LLM")
+        self.recover("reed", 3, 2, "no-fit")
+        record = self.recovery_record("no-fit")
+        self.assertEqual(record["status"], "no_fit")
+        self.assertEqual(record["uncovered"], ["bench"])
+        self.assertEqual(record["feasible"], 0)
+        self.assertEqual(record["version"], 2)
+        self.assertEqual(record["revision"], 4)
+        self.assertEqual(self.instance.schedule_at("workspace", "event", 3), "")
+        saved = json.loads(self.instance.inputs_at("workspace", "event", 4))
+        self.assertIsNotNone(contract.allocation(saved, {"welcome": "oak", "runner": "ash", "bench": "cedar", "inventory": "willow"}))
+        history = json.loads(self.instance.recovery_page("workspace", "event", 0))
+        self.assertEqual(history, {"records": [record, self.recovery_record()], "before": 0})
+        first = json.loads(self.instance.recovery_page("workspace", "event", 2))
+        self.assertEqual(first["records"], [self.recovery_record()])
+
+    def test_single_feasible_repair_skips_the_model(self):
+        self.recovery_fixture()
+        key = "workspace/event/2"
+        event = json.loads(self.instance.inputs[key])
+        next(p for p in event["people"] if p["id"] == "oak")["availability"] = [[540, 600]]
+        self.instance.inputs[key] = json.dumps(event)
+        gl.nondet.exec_prompt = lambda *_args, **_kwargs: self.fail("A sole option must not call an LLM")
+        self.recover()
+        self.assertEqual(self.recovery_record()["replacements"], {"runner": "ash", "welcome": "oak"})
+        self.assertEqual(self.recovery_record()["feasible"], 1)
+
+    def test_two_assignments_respect_overlap_and_workload_jointly(self):
+        event = json.loads((ROOT / "fixtures/recovery.json").read_text())
+        assignments = {"welcome": "maple", "runner": "maple", "bench": "reed", "inventory": "cedar"}
+        next(p for p in event["people"] if p["id"] == "maple")["availability"] = []
+        event["tasks"][1].update(start=540, end=600)
+        for person in event["people"]:
+            if person["id"] in {"oak", "ash"}:
+                person["limit"] = 120
+        options = contract.recovery_options(event, assignments, ["runner", "welcome"])
+        self.assertEqual(len(options), 2)
+        self.assertTrue(all(len(set(option.values())) == 2 for option in options))
+
+    def test_recovery_rejects_unauthorized_stale_and_malformed_calls_without_writes(self):
+        self.recovery_fixture()
+        frozen = self.storage_snapshot()
+        gl.message.sender_address = "outsider"
+        with self.assertRaisesRegex(ValueError, "owner required"):
+            self.recover()
+        gl.message.sender_address = "organizer"
+        for kwargs, error in (({"revision": 1}, "Stale"), ({"version": 0}, "Stale"),
+                              ({"participant": "bad/id"}, "Invalid identifier"),
+                              ({"participant": "willow"}, "one or two"),
+                              ({"request": "first"}, "Duplicate")):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(ValueError, error):
+                self.recover(**kwargs)
+        self.assertEqual(self.storage_snapshot(), frozen)
+        self.instance.save_event("workspace", "event", 2, self.instance.inputs_at("workspace", "event", 2))
+        with self.assertRaisesRegex(ValueError, "current schedule"):
+            self.recover(revision=3)
+
+    def test_recovery_model_or_validator_failure_does_not_record_a_withdrawal(self):
+        self.recovery_fixture()
+        frozen = self.storage_snapshot()
+        for output in ({"option": True}, {"option": -1}, {"option": 2}, {"option": 0, "extra": 1}):
+            gl.nondet.exec_prompt = lambda *_args, **_kwargs: output
+            with self.subTest(output=output), self.assertRaisesRegex(ValueError, "Invalid recovery proposal"):
+                self.recover()
+            self.assertEqual(self.storage_snapshot(), frozen)
+        for improvement in (0, True, 99, {"runner": "maple"}):
+            gl.nondet.exec_prompt = lambda text, **_: (
+                {"improvement": improvement} if "Proposed option:" in text else {"option": 1}
+            )
+            with self.subTest(improvement=improvement), self.assertRaisesRegex(ValueError, "validator disagreement"):
+                self.recover()
+            self.assertEqual(self.storage_snapshot(), frozen)
+        gl.nondet.exec_prompt = lambda text, **_: (
+            {"improvement": None} if "Proposed option:" in text else {"option": 1}
+        )
+        self.recover()
+        frozen = self.storage_snapshot()
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            self.recover(revision=3, version=2)
+        self.assertEqual(self.storage_snapshot(), frozen)
 
     def test_valid_schedule_and_workload(self):
         self.generate()

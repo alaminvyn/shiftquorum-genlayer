@@ -1,0 +1,19 @@
+{
+  "title": "Repair Café volunteer recovery",
+  "date": "2026-12-12",
+  "zone": "UTC+06:00",
+  "people": [
+    {"id":"maple","alias":"Maple","skills":["hospitality"],"availability":[[540,660]],"limit":120,"preference":"I want to greet visitors at opening and then run materials to the stations."},
+    {"id":"oak","alias":"Oak","skills":["hospitality"],"availability":[[540,660]],"limit":60,"preference":"Maple planned to cover the front desk. If Maple is unavailable, I strongly prefer greeting visitors over running materials."},
+    {"id":"ash","alias":"Ash","skills":["hospitality"],"availability":[[540,660]],"limit":60,"preference":"When Maple is available, I prefer being on standby. If Maple cannot come, I strongly prefer the materials run over front desk."},
+    {"id":"reed","alias":"Reed","skills":["repair"],"availability":[[660,720]],"limit":60,"preference":"I want to help at the repair bench."},
+    {"id":"cedar","alias":"Cedar","skills":["inventory","repair"],"availability":[[660,720]],"limit":60,"preference":"I strongly prefer inventory and can cover the repair bench in an emergency."},
+    {"id":"willow","alias":"Willow","skills":["inventory"],"availability":[[660,720]],"limit":60,"preference":"I prefer to stay on standby if Cedar can take inventory."}
+  ],
+  "tasks": [
+    {"id":"welcome","title":"Front desk","skills":["hospitality"],"start":540,"end":600},
+    {"id":"runner","title":"Materials run","skills":["hospitality"],"start":600,"end":660},
+    {"id":"bench","title":"Repair bench support","skills":["repair"],"start":660,"end":720},
+    {"id":"inventory","title":"Parts inventory","skills":["inventory"],"start":660,"end":720}
+  ]
+}
