@@ -1,0 +1,9 @@
+{
+  "contract": "0x6d73E49F33A5F6b09279A4d59aEccce4fF3e6F3e",
+  "workspace": "da7c5386fb31a205f8d16367459e4ff3f3dea17d",
+  "event": "recovery-d7f23839221f",
+  "receipts": {
+    "maple-left": "0x09033e189d3f077e276b1d10abef2ec17501837eb5aff169bf63d73df7fcfa8c",
+    "reed-left": "0x7ee86831f281276de1ebdd1b3f50231009b7c99039090f293119837e71d99488"
+  }
+}

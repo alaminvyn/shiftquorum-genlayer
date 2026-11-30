@@ -78,3 +78,7 @@ Release evidence is pending. The milestone’s unsigned preflight timed out on t
 ShiftQuorum adds intelligent schedule recovery for volunteer withdrawals. The contract preserves unaffected assignments and exhaustively checks replacements for skills, availability, overlapping shifts, and workload. GenLayer validators evaluate volunteer preferences when multiple repairs fit. The organizer gets a version-linked repair or an explicit no-fit record and stale-schedule warning. Reviewers can independently compare the finalized snapshots and verify the matching receipts without a wallet.
 
 Before submission, attach the public-testnet deployment, both finalized recovery transactions, wallet-free reviewer links, and the accepted-to-milestone source comparison.
+
+### Reviewer preview
+
+The preview uses the Hosted Studio profile and opens Recovery for the verified demo event. Select either recovery in the history to see the finalized assignment comparison and its independently matched Studio receipt. No wallet is required. Studio simulates consensus. Public-testnet verification and submission eligibility remain unconfirmed.

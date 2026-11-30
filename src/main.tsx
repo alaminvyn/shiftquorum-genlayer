@@ -4,6 +4,7 @@ import { client, connect, explorer, fees, network, read, rpc, signer, succeeded,
 import { clock, eligible, emptyEvent, inputError, minute, newId, splitSkills, type Attempt, type EventInput, type EventMeta, type Person, type Schedule, type Task } from './model'
 import { RecoveryWorkspace } from './recovery'
 import deployment from './deployment.json'
+import studioDemo from './studio-demo.json'
 import './style.css'
 
 type View = 'My events' | 'Schedule' | 'People' | 'Tasks' | 'Recovery' | 'History'
@@ -14,9 +15,9 @@ const views: [View, string][] = [['My events', '◫'], ['Schedule', '▤'], ['Pe
 const idPattern = /^[a-z0-9_-]{1,40}$/
 const stored = <T,>(key: string, fallback: T): T => { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback } catch { return fallback } }
 const configuredAddress = import.meta.env.VITE_SHIFTQUORUM_CONTRACT ?? ''
-const address = validAddress(configuredAddress) ? configuredAddress : !network.supportsRecovery && validAddress(deployment.contract) ? deployment.contract : null
+const address = validAddress(configuredAddress) ? configuredAddress : !network.supportsRecovery && validAddress(deployment.contract) ? deployment.contract : network.simulation ? studioDemo.contract as Hex : null
 const query = new URLSearchParams(location.search)
-const demo = network.supportsRecovery ? {workspace: import.meta.env.VITE_SHIFTQUORUM_DEMO_WORKSPACE ?? '', event: import.meta.env.VITE_SHIFTQUORUM_DEMO_EVENT ?? ''}
+const demo = network.supportsRecovery ? {workspace: import.meta.env.VITE_SHIFTQUORUM_DEMO_WORKSPACE ?? (network.simulation ? studioDemo.workspace : ''), event: import.meta.env.VITE_SHIFTQUORUM_DEMO_EVENT ?? (network.simulation ? studioDemo.event : '')}
   : {workspace: deployment.demoWorkspace, event: deployment.demoEvent}
 const mayDeploy = import.meta.env.DEV && network.supportsRecovery && query.has('deploy')
 const storageScope = network.supportsRecovery ? `.${network.simulation ? 'studio' : 'phase3'}` : ''
@@ -104,7 +105,7 @@ function TaskEditor({task, save, remove}: {task: Task; save: (task: Task) => voi
 }
 
 function App() {
-  const [view, setView] = useState<View>(() => network.supportsRecovery && idPattern.test(query.get('recovery') ?? '') ? 'Recovery' : 'Schedule')
+  const [view, setView] = useState<View>(() => network.supportsRecovery && (idPattern.test(query.get('recovery') ?? '') || (network.simulation && !query.has('event'))) ? 'Recovery' : 'Schedule')
   const [account, setAccount] = useState<Hex | null>(null)
   const [activity, setActivity] = useState<Activity | null>(() => stored(activityKey, null))
   const [target, setTarget] = useState<Target | null>(initialTarget)
@@ -310,7 +311,7 @@ function App() {
         load({workspace: own, event: newId()}); setDraft(emptyEvent()); setModal('event')
       })}>+ New event</button>}</div></section>
 
-      {network.simulation && <div className="notice"><strong>Hosted Studio simulation.</strong> Activity here is test evidence.</div>}
+      {network.simulation && <div className="notice"><strong>Hosted Studio simulation.</strong> These receipts show simulated consensus. Public-testnet verification is pending access to a supported Intelligent Contract RPC.</div>}
       {!contract && <div className="notice">The {network.label} contract address is awaiting configuration. Published events will be available here after deployment.</div>}
       {mayDeploy && !contract && <button disabled={!account || busy || active} onClick={() => void run(async () => {
         const {default: code} = await import('../contracts/shiftquorum.py?raw')
@@ -360,7 +361,7 @@ function App() {
       </section>}
       {view === 'Recovery' && (contract && target && meta ? <RecoveryWorkspace key={target.workspace + '/' + target.event} target={target} contract={contract} meta={meta}
         event={published?.event ?? null} schedule={version === meta.version ? published?.schedule ?? null : null} canRecover={canEdit} hasDraft={!!draft} pending={busy || active}
-        receiptFor={request => recoveryReceipts[recoveryKey(contract, target, request)]}
+        receiptFor={request => recoveryReceipts[recoveryKey(contract, target, request)] ?? (network.simulation && contract.toLowerCase() === studioDemo.contract.toLowerCase() && target.workspace === studioDemo.workspace && target.event === studioDemo.event ? (studioDemo.receipts as Record<string, Hex>)[request] : undefined)}
         openSchedule={next => {setSelected(next); setView('Schedule')}}
         onRecover={participant => void run(async () => {
           if (!canEdit || draft || published?.schedule.revision !== meta.revision || version !== meta.version) throw Error('Open the current finalized schedule before recovering shifts.')
