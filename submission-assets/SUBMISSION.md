@@ -1,6 +1,6 @@
 # ShiftQuorum
 
-This is the original project submission. The [Intelligent Schedule Recovery milestone draft](../MILESTONE_V1.md#submission-draft) is gated on public-testnet evidence.
+This is the original project submission. The [Intelligent Schedule Recovery milestone submission](../MILESTONE_V1.md#submission-draft) includes finalized Hosted Studio simulation evidence. Public-testnet verification is pending.
 
 **Primary and secondary tags**
 Owner selects tags and submits in the Builder Portal.

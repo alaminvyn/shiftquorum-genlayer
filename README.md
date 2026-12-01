@@ -4,6 +4,8 @@ ShiftQuorum coordinates single-day community events. Organizers enter task slots
 
 [Open the original live workspace](https://shiftquorum-genlayer.vercel.app/) · [Original Bradbury contract](https://scan.bradbury.genlayer.com/address/0x58B9F0B2752DbffbF8829d72806bB39D4991c0f8) · [Milestone V1](MILESTONE_V1.md)
 
+Milestone V1 runs on Hosted Studio (chain 61999). [Wallet-free reviewer site](https://shiftquorumv1.vercel.app/) · [Studio Explorer contract `0x6d73E49F33A5F6b09279A4d59aEccce4fF3e6F3e`](https://explorer-studio.genlayer.com/address/0x6d73E49F33A5F6b09279A4d59aEccce4fF3e6F3e)
+
 ## How it works
 
 A single Python Intelligent Contract owns the workflow. A Bradbury leader proposes assignments with a JSON LLM call. Validators check the same frozen event input and perform their own semantic review through the pinned runner's custom `gl.vm.run_nondet` callback. A proposed preference improvement used to reject a candidate must itself pass hard constraints. The contract rechecks complete task coverage, known IDs, skill compatibility, availability, half-open intervals, and workload caps before writing a schedule.

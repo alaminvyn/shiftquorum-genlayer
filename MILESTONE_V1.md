@@ -67,17 +67,13 @@ node scripts/verify-recovery.mjs studionet \
   0x7ee86831f281276de1ebdd1b3f50231009b7c99039090f293119837e71d99488
 ```
 
-### Bradbury Phase 3 public-testnet release
+### Public-testnet verification
 
-Release evidence is pending. The milestone’s unsigned preflight timed out on the published Bradbury node endpoint. A supported Intelligent Contract endpoint, authorized deployment and writes, and finalized receipt and state readback for both scenarios are required. The original Phase 2 deployment remains documented under [historical verification evidence](submission-assets/VERIFICATION_EVIDENCE.md).
-
-**Vercel:** The app builds from the existing Vercel configuration. Configure the milestone network, contract, and reviewer event in preview after the live release evidence is available. Production rollout requires owner approval.
+V1 public-testnet verification is pending. Clarke’s L2 responded, but a supported Intelligent Contract RPC for finalized contract readback was unavailable during preflight. The original Phase 2 deployment remains documented in the [historical evidence](submission-assets/VERIFICATION_EVIDENCE.md).
 
 ## Submission draft
 
-ShiftQuorum adds intelligent schedule recovery for volunteer withdrawals. The contract preserves unaffected assignments and exhaustively checks replacements for skills, availability, overlapping shifts, and workload. GenLayer validators evaluate volunteer preferences when multiple repairs fit. The organizer gets a version-linked repair or an explicit no-fit record and stale-schedule warning. Reviewers can independently compare the finalized snapshots and verify the matching receipts without a wallet.
-
-Before submission, attach the public-testnet deployment, both finalized recovery transactions, wallet-free reviewer links, and the accepted-to-milestone source comparison.
+ShiftQuorum V1 repairs schedules after volunteer withdrawals while preserving unaffected assignments. The contract checks skills, availability, overlap, and workload. When multiple repairs fit, GenLayer validators weigh volunteer preferences. Version-linked history shows the replacements or flags uncovered shifts and preserves the last schedule when no repair fits. Both outcomes are backed by six finalized Hosted Studio simulation transactions with successful execution. All 40 regression tests passed. Wallet QA for the official Transaction Kit fee review used mocks. Public-testnet verification is pending. Review both scenarios without a wallet at https://shiftquorumv1.vercel.app/.
 
 ### Reviewer preview
 
